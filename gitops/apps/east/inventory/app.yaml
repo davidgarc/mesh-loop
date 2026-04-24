@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inventory
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    istio.io/dataplane-mode: ambient
+    mesh-loop.dev/owner: team-fulfillment
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: inventory
+  labels:
+    app: inventory
+    app.kubernetes.io/name: inventory
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inventory
+  template:
+    metadata:
+      labels:
+        app: inventory
+        app.kubernetes.io/name: inventory
+        app.kubernetes.io/part-of: mesh-loop
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: east-worker
+      containers:
+        - name: inventory
+          image: mesh-loop/inventory:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: APP_NAME
+              value: inventory
+            - name: APP_VERSION
+              value: 0.1.0
+            - name: CLUSTER_NAME
+              value: east
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: inventory
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    istio.io/global: "true"
+spec:
+  selector:
+    app: inventory
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

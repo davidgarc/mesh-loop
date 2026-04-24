@@ -73,3 +73,16 @@
   ztunnel pod on `east-worker` and port-forward port `15020`.
 - If the Kiali graph is empty while ztunnel metrics exist on the pod, inspect
   Prometheus targets for `podMonitor/observability/istio-ztunnel`.
+
+## Phase 6 Checks
+
+- `make acceptance-phase06` verifies the app ApplicationSet, sample app
+  rollouts, ambient namespace labels, checkout's MetalLB endpoint, and Kiali
+  workload visibility.
+- Sample images are built locally as `mesh-loop/checkout:0.1.0`,
+  `mesh-loop/pricing:0.1.0`, and `mesh-loop/inventory:0.1.0`, then loaded into
+  the relevant Kind clusters during `make up`.
+- If a sample app is stuck in `ImagePullBackOff`, rerun `make up` and confirm
+  `infra/bootstrap/56-sample-images.sh` completed.
+- If `checkout` has no external IP, inspect `kubectl --context kind-east -n
+  checkout get service checkout` and MetalLB speaker logs on `east`.

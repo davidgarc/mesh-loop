@@ -17,7 +17,7 @@ spec:
           - path: apps/*/*
   template:
     metadata:
-      name: 'app-{{ .path.basename }}'
+      name: 'app-{{ index .path.segments 1 }}-{{ .path.basename }}'
       labels:
         app.kubernetes.io/part-of: mesh-loop
         mesh-loop.dev/generated-by: apps-appset
@@ -36,3 +36,4 @@ spec:
           selfHeal: true
         syncOptions:
           - CreateNamespace=true
+          - ServerSideApply=true

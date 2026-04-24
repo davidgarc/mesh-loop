@@ -7,19 +7,20 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 5: multi-cluster ambient. `make up`
+This repository is at Phase 6: sample apps deployed through GitOps. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
-generates demo-only mesh CA material and remote cluster credentials, seeds a
-local `mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
-applies the root app-of-apps, and deploys ambient platform slices plus
-east-west gateways to both workload clusters.
+generates demo-only mesh CA material and remote cluster credentials, builds and
+loads local sample app images, seeds a local `mesh/gitops` repository, installs
+Argo CD, registers `east` and `west`, applies the root app-of-apps, deploys
+ambient platform slices plus east-west gateways to both workload clusters, and
+deploys `checkout`, `pricing`, and `inventory` through the apps ApplicationSet.
 
 ## Prerequisites
 
 Future phases will require Helm, `uv`, Node.js 20+, and additional runtime
-images. Phase 5 requires Docker, Kind, kubectl, curl, git, OpenSSL,
+images. Phase 6 requires Docker, Kind, kubectl, curl, git, OpenSSL,
 GNU-compatible `make`, and network access the first time pinned images,
-manifests, charts, and Gateway API CRDs are pulled.
+manifests, charts, Gateway API CRDs, and Go builder images are pulled.
 
 ## Quickstart
 
@@ -27,7 +28,7 @@ manifests, charts, and Gateway API CRDs are pulled.
 make help
 make doctor
 make up
-make acceptance-phase05
+make acceptance-phase06
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -40,8 +41,9 @@ The planned lifecycle is:
 - `make doctor`: Phase 1 pre-flight host checks.
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
   generate demo CA material, seed runtime Git, install Argo CD, register
-  workload clusters, generate remote secrets, apply the root app, and deploy
-  ambient platforms plus east-west gateways to `east` and `west`.
+  workload clusters, generate remote secrets, build/load sample app images,
+  apply the root app, and deploy ambient platforms plus sample apps to `east`
+  and `west`.
 - `make demo`: prepare the executive demo, local hostnames, browser tabs, and
   talking points.
 - `make status`: print current cluster and MetalLB health.
@@ -87,6 +89,18 @@ demo-only remote cluster credentials under `gitops/platform/*/remote-secrets/`.
 Those files are intentionally marked as demo-only and must not be reused
 outside this local showcase. Authentication is out of scope for v1; the portal
 will use a persona header for the demo flow.
+
+## Sample Apps
+
+Phase 6 builds local images tagged `mesh-loop/<app>:0.1.0` for:
+
+- `checkout`: deployed only to `east`, exposed by a `LoadBalancer` service.
+- `pricing`: deployed to both `east` and `west`.
+- `inventory`: deployed to both `east` and `west`.
+
+The app manifests live under `gitops/apps/<cluster>/<app>/` and are reconciled
+by the `mesh-loop-apps` ApplicationSet. Each namespace is labeled for ambient
+mode.
 
 ## Phase Roadmap
 

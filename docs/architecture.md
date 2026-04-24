@@ -19,6 +19,11 @@ ambient east-west Gateways, reciprocal Istio remote secrets, and Kiali remote
 cluster credentials. Both workload clusters remain multi-primary: each runs its
 own `istiod`, CNI, and ztunnel.
 
+Phase 6 adds the first GitOps-managed workloads: `checkout` on `east`, plus
+`pricing` and `inventory` on both workload clusters. The app images are built
+locally and loaded into Kind during bootstrap; Kubernetes manifests are still
+reconciled only through Argo CD.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -27,6 +32,9 @@ flowchart LR
   ArgoCD --> East[east workload cluster]
   ArgoCD --> West[west workload cluster]
   East <-->|HBONE through east-west gateways| West
+  East --> Checkout[checkout]
+  East --> PricingEast[pricing east]
+  West --> PricingWest[pricing west]
   Portal[Portal on mgmt] --> Gitea
 ```
 
@@ -77,3 +85,14 @@ derived from the Docker subnet as `.255.200-.255.250` for each `/16` network.
 | East-west Gateway | `east`, `west` | Gateway API `Gateway` named `istio-eastwestgateway`, HBONE listener on `15008`. |
 | Istio PodMonitors | `east`, `west` | Prometheus scrapes `ztunnel` and `istiod` metrics so Kiali can render graph traffic. |
 | Remote secrets | reciprocal | Demo-only kubeconfigs generated from local workload-cluster credentials and reconciled by Argo CD. Istio receives `istio-remote-secret-*`; Kiali receives labeled audit secrets plus `kiali-multi-cluster-secret` for the direct chart mount. |
+
+## Phase 6 Sample Apps
+
+| App | Clusters | Exposure | Notes |
+| --- | --- | --- | --- |
+| `checkout` | `east` | `LoadBalancer` on port `8080` | `/whoami` reports cluster and pod; `/checkout` calls pricing and inventory. |
+| `pricing` | `east`, `west` | ClusterIP on port `8080` | Provides `/whoami` and `/price`. |
+| `inventory` | `east`, `west` | ClusterIP on port `8080` | Provides `/whoami` and `/stock`. |
+
+The apps ApplicationSet watches `gitops/apps/*/*` and creates one Argo CD
+Application per cluster/app pair, named `app-<cluster>-<app>`.
