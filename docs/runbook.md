@@ -20,6 +20,14 @@
 - Argo CD runs in namespace `argocd` on `kind-mgmt`.
 - The root app is `mesh-loop-root`.
 
+## Phase 4 Checks
+
+- `make acceptance-phase04` verifies the `east` platform apps, Istio ambient
+  pods, Kiali reachability, and ztunnel mutual TLS metrics for a test namespace.
+- Istio runs in `istio-system` on `kind-east`.
+- Kiali is reachable through `kubectl --context kind-east -n istio-system
+  port-forward svc/kiali 20001:20001`.
+
 ## Common Issues
 
 - If Docker network creation fails with an overlap error, another local Docker
@@ -35,3 +43,7 @@
   -n argocd describe application mesh-loop-root`.
 - If cluster registration fails, verify `argocd-cluster-east` and
   `argocd-cluster-west` exist in the `argocd` namespace.
+- If Phase 4 apps do not appear, verify `argocd-cluster-east` has label
+  `mesh-loop.dev/platform-enabled=true`.
+- If ambient test traffic succeeds but mTLS metrics are missing, inspect the
+  ztunnel pod on `east-worker` and port-forward port `15020`.

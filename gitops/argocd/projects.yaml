@@ -9,6 +9,10 @@ spec:
   description: mesh-loop local showcase applications
   sourceRepos:
     - http://gitea.local/mesh/gitops
+    - https://istio-release.storage.googleapis.com/charts
+    - https://charts.jetstack.io
+    - https://prometheus-community.github.io/helm-charts
+    - https://kiali.org/helm-charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: '*'

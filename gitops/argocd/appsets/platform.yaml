@@ -25,9 +25,9 @@ spec:
       source:
         repoURL: http://gitea.local/mesh/gitops
         targetRevision: main
-        path: 'platform/{{ .name }}'
+        path: 'platform/{{ .name }}/control'
       destination:
-        name: '{{ .name }}'
+        server: https://kubernetes.default.svc
         namespace: argocd
       syncPolicy:
         automated:

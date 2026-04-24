@@ -17,6 +17,12 @@ kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" wait \
 log "Applying Argo CD root app-of-apps"
 kubectl --context kind-mgmt apply -f "${ROOT_DIR}/gitops/argocd/root-app.yaml"
 
+log "Requesting hard refresh for mesh-loop Argo CD applications"
+kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" annotate applications.argoproj.io \
+  -l app.kubernetes.io/part-of=mesh-loop \
+  argocd.argoproj.io/refresh=hard \
+  --overwrite >/dev/null || true
+
 for _ in {1..180}; do
   sync_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application mesh-loop-root -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
   health_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application mesh-loop-root -o jsonpath='{.status.health.status}' 2>/dev/null || true)"

@@ -1,0 +1,11 @@
+profile: ambient
+
+cni:
+  ambient:
+    enabled: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

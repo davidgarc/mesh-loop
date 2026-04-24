@@ -30,6 +30,10 @@ for cluster in east west; do
   context="$(kind_context "${cluster}")"
   server_ip="$(cluster_control_plane_ip "${cluster}")"
   server="https://${server_ip}:6443"
+  platform_enabled="false"
+  if [[ "${cluster}" == "east" ]]; then
+    platform_enabled="true"
+  fi
 
   log "Ensuring Argo CD manager service account on ${context}"
   kubectl --context "${context}" apply -f - <<'YAML'
@@ -89,6 +93,7 @@ metadata:
   labels:
     argocd.argoproj.io/secret-type: cluster
     mesh-loop.dev/cluster-role: workload
+    mesh-loop.dev/platform-enabled: "${platform_enabled}"
 type: Opaque
 stringData:
   name: ${cluster}

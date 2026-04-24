@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: east-istio-cacerts
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/platform-component: istio-cacerts
+spec:
+  project: mesh-loop
+  source:
+    repoURL: http://gitea.local/mesh/gitops
+    targetRevision: main
+    path: platform/east/cacerts
+  destination:
+    name: east
+    namespace: istio-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

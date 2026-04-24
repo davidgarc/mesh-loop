@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: east-kiali
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "60"
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/platform-component: kiali
+spec:
+  project: mesh-loop
+  sources:
+    - repoURL: https://kiali.org/helm-charts
+      chart: kiali-server
+      targetRevision: 2.25.0
+      helm:
+        releaseName: kiali-server
+        valueFiles:
+          - $values/platform/east/values/kiali-server.yaml
+    - repoURL: http://gitea.local/mesh/gitops
+      targetRevision: main
+      ref: values
+  destination:
+    name: east
+    namespace: istio-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

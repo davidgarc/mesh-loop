@@ -18,6 +18,10 @@ GITEA_LOCAL_PORT="${GITEA_LOCAL_PORT:-20080}"
 ARGOCD_VERSION="v3.3.7"
 ARGOCD_NAMESPACE="argocd"
 ARGOCD_MANIFEST_URL="https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+ISTIO_VERSION="1.29.2"
+CERT_MANAGER_VERSION="v1.20.2"
+KUBE_PROMETHEUS_STACK_VERSION="84.0.1"
+KIALI_VERSION="2.25.0"
 
 repo_root() {
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd

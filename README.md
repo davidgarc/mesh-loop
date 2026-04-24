@@ -7,10 +7,11 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 3: Argo CD + cluster registration. `make up`
+This repository is at Phase 4: east platform via GitOps. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
 generates demo-only mesh CA material, seeds a local `mesh/gitops` repository,
-installs Argo CD, registers `east` and `west`, and applies the root app-of-apps.
+installs Argo CD, registers `east` and `west`, applies the root app-of-apps,
+and deploys the first workload-cluster platform slice to `east`.
 
 ## Prerequisites
 
@@ -25,7 +26,7 @@ manifests are pulled.
 make help
 make doctor
 make up
-make acceptance-phase03
+make acceptance-phase04
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -38,7 +39,7 @@ The planned lifecycle is:
 - `make doctor`: Phase 1 pre-flight host checks.
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
   generate demo CA material, seed runtime Git, install Argo CD, register
-  workload clusters, and apply the root app.
+  workload clusters, apply the root app, and deploy the `east` platform.
 - `make demo`: prepare the executive demo, local hostnames, browser tabs, and
   talking points.
 - `make status`: print current cluster and MetalLB health.

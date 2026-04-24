@@ -12,8 +12,15 @@ ROOT_SECRET="${CERTS_DIR}/root/mesh-root-ca.yaml"
 EAST_SECRET="${CERTS_DIR}/intermediates/east-cacerts.yaml"
 WEST_SECRET="${CERTS_DIR}/intermediates/west-cacerts.yaml"
 
+sync_cluster_secret_paths() {
+  mkdir -p "${ROOT_DIR}/gitops/platform/east/cacerts" "${ROOT_DIR}/gitops/platform/west/cacerts"
+  cp "${EAST_SECRET}" "${ROOT_DIR}/gitops/platform/east/cacerts/cacerts.yaml"
+  cp "${WEST_SECRET}" "${ROOT_DIR}/gitops/platform/west/cacerts/cacerts.yaml"
+}
+
 if [[ -f "${ROOT_SECRET}" && -f "${EAST_SECRET}" && -f "${WEST_SECRET}" ]]; then
   log "Demo CA Secret manifests already exist"
+  sync_cluster_secret_paths
   exit 0
 fi
 
@@ -120,4 +127,5 @@ YAML
 done
 
 rm -rf "${work_dir}"
+sync_cluster_secret_paths
 log "Demo CA Secret manifests written under gitops/platform/certs"

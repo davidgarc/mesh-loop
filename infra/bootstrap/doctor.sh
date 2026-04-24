@@ -28,7 +28,7 @@ check_docker() {
   fi
 }
 
-printf '%s\n' "Phase 3 pre-flight"
+printf '%s\n' "Phase 4 pre-flight"
 check_cmd docker "Docker CLI"
 check_cmd kind "Kind"
 check_cmd kubectl "kubectl"

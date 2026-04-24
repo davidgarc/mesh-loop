@@ -11,6 +11,9 @@ manifests, and push the local `gitops/` tree into Gitea.
 Phase 3 adds Argo CD on `mgmt`, registers `east` and `west` as managed
 clusters, and applies the root app-of-apps from the local Gitea repository.
 
+Phase 4 enables the platform ApplicationSet for `east` only. It installs
+cert-manager, Istio ambient mode, kube-prometheus-stack, and Kiali via Argo CD.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -49,3 +52,12 @@ derived from the Docker subnet as `.255.200-.255.250` for each `/16` network.
 | Root app | `mesh-loop-root` | Syncs path `argocd` from `http://gitea.local/mesh/gitops`. |
 | Workload clusters | `east`, `west` | Registered through Argo CD cluster Secrets. |
 | Scene-zero children | none | ApplicationSets exist but generate no child Applications yet. |
+
+## Phase 4 East Platform
+
+| Component | Version | Install path |
+| --- | --- | --- |
+| Istio base / istiod / CNI / ztunnel | `1.29.2` | Upstream Istio Helm charts via Argo CD |
+| cert-manager | `v1.20.2` | Jetstack Helm chart via Argo CD |
+| kube-prometheus-stack | `84.0.1` | Prometheus community Helm chart via Argo CD |
+| Kiali | `2.25.0` | Kiali server Helm chart via Argo CD |

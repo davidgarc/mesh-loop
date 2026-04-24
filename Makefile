@@ -4,10 +4,10 @@ LOG_DIR := .logs
 .PHONY: help doctor up demo status pause resume reset-demo down nuke \
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
-	acceptance-phase02 acceptance-phase03
+	acceptance-phase02 acceptance-phase03 acceptance-phase04
 
 define not_implemented
-	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 3)."
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 4)."
 endef
 
 define run_logged
@@ -83,3 +83,6 @@ acceptance-phase02: ## Run Phase 2 acceptance checks.
 
 acceptance-phase03: ## Run Phase 3 acceptance checks.
 	@tests/acceptance/phase03.sh
+
+acceptance-phase04: ## Run Phase 4 acceptance checks.
+	@tests/acceptance/phase04.sh
