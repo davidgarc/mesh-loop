@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 38 52% 92%;
+  --foreground: 222 52% 12%;
+  --border: 36 28% 82%;
+  --input: 34 26% 78%;
+  --ring: 177 62% 55%;
+  --primary: 222 62% 12%;
+  --primary-foreground: 38 52% 94%;
+  --accent: 177 72% 42%;
+  --accent-foreground: 222 52% 12%;
+  --muted: 36 38% 88%;
+  --muted-foreground: 222 18% 42%;
+  font-family: "Avenir Next", "Trebuchet MS", ui-sans-serif, sans-serif;
+}
+
+body {
+  min-height: 100vh;
+  color: hsl(var(--foreground));
+  background:
+    radial-gradient(circle at 16% 12%, rgba(20, 184, 166, 0.32), transparent 28rem),
+    radial-gradient(circle at 86% 8%, rgba(245, 158, 11, 0.34), transparent 24rem),
+    linear-gradient(135deg, #f5ead6 0%, #d7ebe5 48%, #f8d69d 100%);
+}
+
+code,
+pre {
+  font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace;
+}
+
+::selection {
+  background: rgba(20, 184, 166, 0.35);
+}

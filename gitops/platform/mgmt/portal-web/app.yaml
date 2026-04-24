@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal-web
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: portal-web
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: portal-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: portal-web
+        app.kubernetes.io/part-of: mesh-loop
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mgmt-worker
+      containers:
+        - name: portal-web
+          image: mesh-loop/portal-web:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal-web
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: portal-web
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: portal-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

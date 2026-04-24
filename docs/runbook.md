@@ -99,3 +99,18 @@
   `mesh-loop/portal-api:0.1.0`.
 - If `POST /apps` returns a 502, check `portal/portal-gitea-token`, then
   inspect `kubectl --context kind-mgmt -n portal logs deploy/portal-api`.
+
+## Phase 8 Checks
+
+- `make acceptance-phase08` verifies the frontend deployment, Nginx `/api`
+  proxy, browser onboarding flow, Argo CD app health, and running workload.
+- The portal frontend runs in `portal` on `kind-mgmt`; inspect it with
+  `kubectl --context kind-mgmt -n portal get deploy,svc,pods`.
+- Port-forward the UI with `kubectl --context kind-mgmt -n portal port-forward
+  svc/portal-web 23000:80`, then open `http://127.0.0.1:23000`.
+- If the UI cannot show sync status, inspect the backend RBAC in `argocd`:
+  `kubectl --context kind-mgmt -n argocd get role,rolebinding
+  portal-api-argocd-reader`.
+- If an onboarded app remains `Missing`, inspect the apps ApplicationSet
+  refresh annotation and controller logs:
+  `kubectl --context kind-mgmt -n argocd logs deploy/argocd-applicationset-controller`.

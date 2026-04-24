@@ -7,3 +7,8 @@ infra/metallb/generated/
 infra/certs/work/
 portal/api/.venv/
 portal/api/portal.db
+portal/web/dist/
+portal/web/node_modules/
+portal/web/playwright-report/
+portal/web/test-results/
+portal/web/tsconfig.tsbuildinfo

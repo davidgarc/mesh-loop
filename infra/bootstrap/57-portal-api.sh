@@ -33,35 +33,39 @@ kubectl --context kind-mgmt create namespace portal --dry-run=client -o yaml \
 if kubectl --context kind-mgmt -n portal get secret portal-gitea-token \
   -o jsonpath='{.data.GITEA_TOKEN}' 2>/dev/null | grep -q .; then
   log "Portal Gitea token Secret already exists"
-  exit 0
+else
+  pod="$(
+    kubectl --context kind-mgmt -n "${GITEA_NAMESPACE}" get pod \
+      -l app.kubernetes.io/name=gitea \
+      -o jsonpath='{.items[0].metadata.name}'
+  )"
+
+  token_name="mesh-loop-portal-$(date +%Y%m%d%H%M%S)"
+  log "Generating Gitea access token ${token_name} for portal API"
+  token="$(
+    kubectl --context kind-mgmt -n "${GITEA_NAMESPACE}" exec "${pod}" -- \
+      su git -c "gitea admin user generate-access-token \
+        --username ${GITEA_ADMIN_USER} \
+        --token-name ${token_name} \
+        --scopes write:repository,read:repository \
+        --raw \
+        --config /data/gitea/conf/app.ini"
+  )"
+
+  if [[ -z "${token}" ]]; then
+    die "Gitea did not return a portal token"
+  fi
+
+  kubectl --context kind-mgmt -n portal create secret generic portal-gitea-token \
+    --from-literal=GITEA_TOKEN="${token}" \
+    --dry-run=client \
+    -o yaml \
+    | kubectl --context kind-mgmt apply -f - >/dev/null
 fi
 
-pod="$(
-  kubectl --context kind-mgmt -n "${GITEA_NAMESPACE}" get pod \
-    -l app.kubernetes.io/name=gitea \
-    -o jsonpath='{.items[0].metadata.name}'
-)"
-
-token_name="mesh-loop-portal-$(date +%Y%m%d%H%M%S)"
-log "Generating Gitea access token ${token_name} for portal API"
-token="$(
-  kubectl --context kind-mgmt -n "${GITEA_NAMESPACE}" exec "${pod}" -- \
-    su git -c "gitea admin user generate-access-token \
-      --username ${GITEA_ADMIN_USER} \
-      --token-name ${token_name} \
-      --scopes write:repository,read:repository \
-      --raw \
-      --config /data/gitea/conf/app.ini"
-)"
-
-if [[ -z "${token}" ]]; then
-  die "Gitea did not return a portal token"
-fi
-
-kubectl --context kind-mgmt -n portal create secret generic portal-gitea-token \
-  --from-literal=GITEA_TOKEN="${token}" \
-  --dry-run=client \
-  -o yaml \
-  | kubectl --context kind-mgmt apply -f - >/dev/null
+kubectl --context kind-mgmt -n portal delete pod \
+  -l app.kubernetes.io/name=portal-api \
+  --ignore-not-found=true \
+  --wait=false >/dev/null
 
 log "Portal API image and Gitea token Secret are ready"

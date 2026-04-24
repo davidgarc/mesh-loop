@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 from portal_api.config import Settings, get_settings
 from portal_api.db import get_session
 from portal_api.gitea import GiteaClient, GiteaClientError
+from portal_api.kubernetes import InClusterKubernetesClient, KubernetesClientError
 from portal_api.models import AppModel
-from portal_api.schemas import AppCreate, AppCreateResponse, AppRead, GitCommit
+from portal_api.schemas import AppCreate, AppCreateResponse, AppRead, AppStatus, GitCommit
 from portal_api.templates import app_git_path, render_app_manifest, render_diff
 
 router = APIRouter(prefix="/apps", tags=["apps"])
@@ -19,6 +20,35 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 @router.get("", response_model=list[AppRead])
 def list_apps(session: SessionDep) -> list[AppModel]:
     return list(session.scalars(select(AppModel).order_by(AppModel.cluster, AppModel.name)).all())
+
+
+@router.get("/{app_id}/status", response_model=AppStatus)
+def get_app_status(app_id: int, session: SessionDep) -> AppStatus:
+    app_model = session.get(AppModel, app_id)
+    if app_model is None:
+        raise HTTPException(status_code=404, detail="app not found")
+
+    argocd_app = f"app-{app_model.cluster}-{app_model.name}"
+    try:
+        status_payload = InClusterKubernetesClient().get_argocd_application_status(argocd_app)
+    except KubernetesClientError as exc:
+        return AppStatus(
+            app_id=app_model.id,
+            argocd_app=argocd_app,
+            sync_status="Unknown",
+            health_status="Unknown",
+            running=False,
+            message=str(exc),
+        )
+
+    return AppStatus(
+        app_id=app_model.id,
+        argocd_app=argocd_app,
+        sync_status=status_payload.sync_status,
+        health_status=status_payload.health_status,
+        running=status_payload.running,
+        message=status_payload.message,
+    )
 
 
 @router.post("", response_model=AppCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -40,6 +70,11 @@ def create_app(
         )
     except GiteaClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    try:
+        InClusterKubernetesClient().request_applicationset_refresh()
+    except KubernetesClientError:
+        pass
 
     app_model = session.scalar(
         select(AppModel).where(AppModel.cluster == payload.cluster, AppModel.name == payload.name)

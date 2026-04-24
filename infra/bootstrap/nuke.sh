@@ -14,6 +14,7 @@ images=(
   "mesh-loop/pricing:${SAMPLE_APP_VERSION}"
   "mesh-loop/inventory:${SAMPLE_APP_VERSION}"
   "mesh-loop/portal-api:${PORTAL_API_VERSION}"
+  "mesh-loop/portal-web:${PORTAL_WEB_VERSION}"
 )
 
 for image in "${images[@]}"; do

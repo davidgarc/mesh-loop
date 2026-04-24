@@ -56,6 +56,15 @@ class AppCreateResponse(BaseModel):
     diff: str
 
 
+class AppStatus(BaseModel):
+    app_id: int
+    argocd_app: str
+    sync_status: str
+    health_status: str
+    running: bool
+    message: str
+
+
 class CatalogApp(BaseModel):
     app: AppRead
     status: Literal["synced", "pending"]

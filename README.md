@@ -7,22 +7,22 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 7: the portal backend. `make up`
+This repository is at Phase 8: the portal frontend. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
 generates demo-only mesh CA material and remote cluster credentials, builds and
-loads local sample app and portal API images, seeds a local `mesh/gitops`
-repository, installs Argo CD, registers `east` and `west`, applies the root
-app-of-apps, deploys ambient platform slices plus east-west gateways to both
-workload clusters, deploys `checkout`, `pricing`, and `inventory` through the
-apps ApplicationSet, and runs a FastAPI portal backend on `mgmt`.
+loads local sample app, portal API, and portal web images, seeds a local
+`mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
+applies the root app-of-apps, deploys ambient platform slices plus east-west
+gateways to both workload clusters, deploys `checkout`, `pricing`, and
+`inventory` through the apps ApplicationSet, and runs the portal backend and
+frontend on `mgmt`.
 
 ## Prerequisites
 
-Future phases will require Node.js 20+ and frontend runtime images. Phase 7
-requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, GNU-compatible
-`make`, and network access the first time pinned images, manifests, charts,
-Gateway API CRDs, Go builder images, Python images, and Python packages are
-pulled.
+Phase 8 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
+npm, GNU-compatible `make`, and network access the first time pinned images,
+manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
+packages, Node packages, and Playwright Chromium are pulled.
 
 ## Quickstart
 
@@ -30,7 +30,7 @@ pulled.
 make help
 make doctor
 make up
-make acceptance-phase07
+make acceptance-phase08
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -44,9 +44,9 @@ The planned lifecycle is:
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
   generate demo CA material, seed runtime Git, install Argo CD, register
   workload clusters, generate remote secrets, build/load sample app images,
-  build/load the portal API image, seed the portal Gitea token Secret, apply
-  the root app, and deploy ambient platforms plus sample apps to `east` and
-  `west`.
+  build/load the portal API and web images, seed the portal Gitea token Secret,
+  apply the root app, and deploy ambient platforms plus sample apps to `east`
+  and `west`.
 - `make demo`: prepare the executive demo, local hostnames, browser tabs, and
   talking points.
 - `make status`: print current cluster and MetalLB health.
@@ -111,7 +111,7 @@ mode.
 
 ## Portal Backend
 
-The Phase 7 backend lives under `portal/api/`. It is a Python 3.12 FastAPI app
+The backend lives under `portal/api/`. It is a Python 3.12 FastAPI app
 with SQLAlchemy, SQLite, Pydantic schemas, and a small Gitea HTTP client. The
 GitOps deployment is `portal-api` on `mgmt`; port-forward it with:
 
@@ -124,6 +124,20 @@ and `replicas`, commits a generated ambient Namespace, Deployment, and Service
 to `gitops/apps/<cluster>/<name>/app.yaml` in Gitea, and stores metadata in
 SQLite. `GET /apps`, `GET /catalog`, and the initial `access-requests` routes
 are available for the Phase 8 frontend.
+
+## Portal Frontend
+
+The Phase 8 frontend lives under `portal/web/`. It is a React 18, Vite,
+Tailwind, TanStack Query, and shadcn-style component SPA with three screens:
+Apps, Access Requests, and Catalog. The GitOps deployment is `portal-web` on
+`mgmt`; port-forward it with:
+
+```sh
+kubectl --context kind-mgmt -n portal port-forward svc/portal-web 23000:80
+```
+
+The web container serves static assets with Nginx and proxies `/api/*` to the
+portal API service in the `portal` namespace.
 
 ## Phase Roadmap
 

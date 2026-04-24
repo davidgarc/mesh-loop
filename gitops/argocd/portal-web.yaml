@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: portal-web
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  project: mesh-loop
+  source:
+    repoURL: http://gitea.local/mesh/gitops
+    targetRevision: main
+    path: platform/mgmt/portal-web
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: portal
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

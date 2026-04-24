@@ -13,6 +13,7 @@ spec:
     - git:
         repoURL: http://gitea.local/mesh/gitops
         revision: main
+        requeueAfterSeconds: 10
         directories:
           - path: apps/*/*
   template:
