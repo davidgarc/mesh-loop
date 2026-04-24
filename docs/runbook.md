@@ -28,6 +28,22 @@
 - Kiali is reachable through `kubectl --context kind-east -n istio-system
   port-forward svc/kiali 20001:20001`.
 
+## Phase 5 Checks
+
+- `make acceptance-phase05` verifies both workload-cluster platform apps,
+  ambient east-west gateways, reciprocal remote secrets, east-to-west mTLS
+  traffic, and Kiali graph visibility.
+- East-west gateways run as Gateway API `Gateway` resources named
+  `istio-eastwestgateway` in `istio-system` on both workload clusters.
+- Remote cluster credentials are generated during `make up` from local
+  workload-cluster service account tokens and mirrored into local Gitea under
+  `platform/<cluster>/remote-secrets/`.
+- Kiali's direct Helm chart reads remote kubeconfigs from
+  `kiali-multi-cluster-secret`; the labeled `kiali-remote-secret-*` manifests
+  remain present for auditability and acceptance checks.
+- Kiali graph traffic depends on Prometheus scraping the GitOps-managed
+  `istio-ztunnel` PodMonitor in `observability`.
+
 ## Common Issues
 
 - If Docker network creation fails with an overlap error, another local Docker
@@ -45,5 +61,15 @@
   `argocd-cluster-west` exist in the `argocd` namespace.
 - If Phase 4 apps do not appear, verify `argocd-cluster-east` has label
   `mesh-loop.dev/platform-enabled=true`.
+- If Phase 5 west apps do not appear, verify both `argocd-cluster-east` and
+  `argocd-cluster-west` have label `mesh-loop.dev/platform-enabled=true`.
+- If remote cluster sync or east-to-west traffic fails, verify the Kind node
+  containers are attached to the opposite workload Docker network with
+  `docker inspect east-worker west-worker`.
+- If east-west gateways stay pending, inspect the Gateway API resources with
+  `kubectl --context kind-east -n istio-system get gateway,svc,pods` and repeat
+  for `kind-west`.
 - If ambient test traffic succeeds but mTLS metrics are missing, inspect the
   ztunnel pod on `east-worker` and port-forward port `15020`.
+- If the Kiali graph is empty while ztunnel metrics exist on the pod, inspect
+  Prometheus targets for `podMonitor/observability/istio-ztunnel`.

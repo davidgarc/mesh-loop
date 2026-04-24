@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: istio-system
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    topology.istio.io/network: west-network
+    istio.io/dataplane-mode: none

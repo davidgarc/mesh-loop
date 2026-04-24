@@ -1,5 +1,6 @@
 global:
   istioNamespace: istio-system
+  network: east-network
 
 multiCluster:
   clusterName: east

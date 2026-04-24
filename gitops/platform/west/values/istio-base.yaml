@@ -1,0 +1,4 @@
+defaultRevision: default
+
+base:
+  validationFailurePolicy: Fail

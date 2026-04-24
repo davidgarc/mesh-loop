@@ -8,6 +8,8 @@ deployment:
   accessible_namespaces:
     - "**"
   cluster_wide_access: true
+  pod_annotations:
+    mesh-loop.dev/remote-secrets: phase05-kiali-multicluster
   logger:
     log_level: info
   resources:

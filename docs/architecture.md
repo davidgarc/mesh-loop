@@ -14,6 +14,11 @@ clusters, and applies the root app-of-apps from the local Gitea repository.
 Phase 4 enables the platform ApplicationSet for `east` only. It installs
 cert-manager, Istio ambient mode, kube-prometheus-stack, and Kiali via Argo CD.
 
+Phase 5 enables the same platform slice on `west`, adds Gateway API CRDs,
+ambient east-west Gateways, reciprocal Istio remote secrets, and Kiali remote
+cluster credentials. Both workload clusters remain multi-primary: each runs its
+own `istiod`, CNI, and ztunnel.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -21,6 +26,7 @@ flowchart LR
   Gitea --> ArgoCD[ArgoCD on mgmt]
   ArgoCD --> East[east workload cluster]
   ArgoCD --> West[west workload cluster]
+  East <-->|HBONE through east-west gateways| West
   Portal[Portal on mgmt] --> Gitea
 ```
 
@@ -61,3 +67,13 @@ derived from the Docker subnet as `.255.200-.255.250` for each `/16` network.
 | cert-manager | `v1.20.2` | Jetstack Helm chart via Argo CD |
 | kube-prometheus-stack | `84.0.1` | Prometheus community Helm chart via Argo CD |
 | Kiali | `2.25.0` | Kiali server Helm chart via Argo CD |
+
+## Phase 5 Multi-Cluster Ambient
+
+| Component | Scope | Notes |
+| --- | --- | --- |
+| Gateway API CRDs | `east`, `west` | Vendored from Gateway API `v1.4.0` experimental install manifest. |
+| Istio ambient platform | `east`, `west` | `meshID=mesh-loop`, per-cluster `global.network`, and `AMBIENT_ENABLE_MULTI_NETWORK=true`. |
+| East-west Gateway | `east`, `west` | Gateway API `Gateway` named `istio-eastwestgateway`, HBONE listener on `15008`. |
+| Istio PodMonitors | `east`, `west` | Prometheus scrapes `ztunnel` and `istiod` metrics so Kiali can render graph traffic. |
+| Remote secrets | reciprocal | Demo-only kubeconfigs generated from local workload-cluster credentials and reconciled by Argo CD. Istio receives `istio-remote-secret-*`; Kiali receives labeled audit secrets plus `kiali-multi-cluster-secret` for the direct chart mount. |

@@ -26,14 +26,22 @@ for network_cluster in east west; do
   done < <(kind_node_containers mgmt)
 done
 
+for source_cluster in east west; do
+  for network_cluster in east west; do
+    if [[ "${source_cluster}" == "${network_cluster}" ]]; then
+      continue
+    fi
+    network="$(cluster_network "${network_cluster}")"
+    while IFS= read -r container; do
+      connect_container_to_network "${container}" "${network}"
+    done < <(kind_node_containers "${source_cluster}")
+  done
+done
+
 for cluster in east west; do
   context="$(kind_context "${cluster}")"
   server_ip="$(cluster_control_plane_ip "${cluster}")"
   server="https://${server_ip}:6443"
-  platform_enabled="false"
-  if [[ "${cluster}" == "east" ]]; then
-    platform_enabled="true"
-  fi
 
   log "Ensuring Argo CD manager service account on ${context}"
   kubectl --context "${context}" apply -f - <<'YAML'
@@ -93,7 +101,7 @@ metadata:
   labels:
     argocd.argoproj.io/secret-type: cluster
     mesh-loop.dev/cluster-role: workload
-    mesh-loop.dev/platform-enabled: "${platform_enabled}"
+    mesh-loop.dev/platform-enabled: "true"
 type: Opaque
 stringData:
   name: ${cluster}

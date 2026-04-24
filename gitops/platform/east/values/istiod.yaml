@@ -1,11 +1,17 @@
 profile: ambient
 
 global:
+  meshID: mesh-loop
   istioNamespace: istio-system
+  network: east-network
   logging:
     level: default:info
   multiCluster:
     clusterName: east
+
+env:
+  AMBIENT_ENABLE_MULTI_NETWORK: "true"
+  AMBIENT_ENABLE_BAGGAGE: "true"
 
 meshConfig:
   trustDomain: mesh.local

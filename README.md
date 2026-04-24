@@ -7,18 +7,19 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 4: east platform via GitOps. `make up`
+This repository is at Phase 5: multi-cluster ambient. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
-generates demo-only mesh CA material, seeds a local `mesh/gitops` repository,
-installs Argo CD, registers `east` and `west`, applies the root app-of-apps,
-and deploys the first workload-cluster platform slice to `east`.
+generates demo-only mesh CA material and remote cluster credentials, seeds a
+local `mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
+applies the root app-of-apps, and deploys ambient platform slices plus
+east-west gateways to both workload clusters.
 
 ## Prerequisites
 
-Future phases will require Helm, istioctl, `uv`, Node.js 20+, and additional
-runtime images. Phase 2 requires Docker, Kind, kubectl, curl, git, OpenSSL,
-GNU-compatible `make`, and network access the first time pinned images and
-manifests are pulled.
+Future phases will require Helm, `uv`, Node.js 20+, and additional runtime
+images. Phase 5 requires Docker, Kind, kubectl, curl, git, OpenSSL,
+GNU-compatible `make`, and network access the first time pinned images,
+manifests, charts, and Gateway API CRDs are pulled.
 
 ## Quickstart
 
@@ -26,7 +27,7 @@ manifests are pulled.
 make help
 make doctor
 make up
-make acceptance-phase04
+make acceptance-phase05
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -39,7 +40,8 @@ The planned lifecycle is:
 - `make doctor`: Phase 1 pre-flight host checks.
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
   generate demo CA material, seed runtime Git, install Argo CD, register
-  workload clusters, apply the root app, and deploy the `east` platform.
+  workload clusters, generate remote secrets, apply the root app, and deploy
+  ambient platforms plus east-west gateways to `east` and `west`.
 - `make demo`: prepare the executive demo, local hostnames, browser tabs, and
   talking points.
 - `make status`: print current cluster and MetalLB health.
@@ -80,10 +82,11 @@ Argo CD consumes that same in-cluster URL. The current root application is
 ## Security Notes
 
 This is a local showcase, not a production platform. Phase 2 writes demo-only
-CA private keys into Secret YAML under `gitops/platform/certs/`; those files
-are intentionally marked as demo-only and must not be reused outside this local
-showcase. Authentication is out of scope for v1; the portal will use a persona
-header for the demo flow.
+CA private keys into Secret YAML under `gitops/platform/certs/`; Phase 5 writes
+demo-only remote cluster credentials under `gitops/platform/*/remote-secrets/`.
+Those files are intentionally marked as demo-only and must not be reused
+outside this local showcase. Authentication is out of scope for v1; the portal
+will use a persona header for the demo flow.
 
 ## Phase Roadmap
 

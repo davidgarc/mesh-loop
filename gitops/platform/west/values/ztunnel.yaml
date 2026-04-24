@@ -1,0 +1,19 @@
+global:
+  istioNamespace: istio-system
+  network: west-network
+
+multiCluster:
+  clusterName: west
+
+meshConfig:
+  defaultConfig:
+    proxyMetadata: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+logLevel: info

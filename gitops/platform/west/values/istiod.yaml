@@ -1,0 +1,29 @@
+profile: ambient
+
+global:
+  meshID: mesh-loop
+  istioNamespace: istio-system
+  network: west-network
+  logging:
+    level: default:info
+  multiCluster:
+    clusterName: west
+
+env:
+  AMBIENT_ENABLE_MULTI_NETWORK: "true"
+  AMBIENT_ENABLE_BAGGAGE: "true"
+
+meshConfig:
+  trustDomain: mesh.local
+  accessLogFile: /dev/stdout
+  enablePrometheusMerge: true
+
+pilot:
+  autoscaleEnabled: false
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
