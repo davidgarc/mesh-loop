@@ -86,3 +86,16 @@
   `infra/bootstrap/56-sample-images.sh` completed.
 - If `checkout` has no external IP, inspect `kubectl --context kind-east -n
   checkout get service checkout` and MetalLB speaker logs on `east`.
+
+## Phase 7 Checks
+
+- `make acceptance-phase07` verifies the portal API deployment, Gitea token
+  Secret, `POST /apps` onboarding path, `GET /apps`, and the committed
+  generated YAML in Gitea.
+- The portal API runs in `portal` on `kind-mgmt`; inspect it with
+  `kubectl --context kind-mgmt -n portal get deploy,svc,pvc,pods`.
+- If the portal pod is in `ImagePullBackOff`, rerun `make up` and confirm
+  `infra/bootstrap/57-portal-api.sh` built and loaded
+  `mesh-loop/portal-api:0.1.0`.
+- If `POST /apps` returns a 502, check `portal/portal-gitea-token`, then
+  inspect `kubectl --context kind-mgmt -n portal logs deploy/portal-api`.

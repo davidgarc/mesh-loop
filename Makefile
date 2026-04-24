@@ -5,10 +5,10 @@ LOG_DIR := .logs
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
-	acceptance-phase06
+	acceptance-phase06 acceptance-phase07
 
 define not_implemented
-	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 6)."
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 7)."
 endef
 
 define run_logged
@@ -29,7 +29,7 @@ doctor: ## Pre-flight host checks.
 	$(call run_logged,infra/bootstrap/doctor.sh)
 
 up: ## Create the local multi-cluster platform.
-	$(call run_logged,infra/bootstrap/00-kind.sh && infra/bootstrap/10-metallb.sh && infra/bootstrap/20-gitea.sh && infra/bootstrap/30-root-ca.sh && infra/bootstrap/35-seed-gitops.sh && infra/bootstrap/40-argocd.sh && infra/bootstrap/50-register-clusters.sh && infra/bootstrap/55-istio-remote-secrets.sh && infra/bootstrap/56-sample-images.sh && infra/bootstrap/60-root-app.sh)
+	$(call run_logged,infra/bootstrap/00-kind.sh && infra/bootstrap/10-metallb.sh && infra/bootstrap/20-gitea.sh && infra/bootstrap/30-root-ca.sh && infra/bootstrap/35-seed-gitops.sh && infra/bootstrap/40-argocd.sh && infra/bootstrap/50-register-clusters.sh && infra/bootstrap/55-istio-remote-secrets.sh && infra/bootstrap/56-sample-images.sh && infra/bootstrap/57-portal-api.sh && infra/bootstrap/60-root-app.sh)
 
 demo: ## Prepare and open the executive demo.
 	$(not_implemented)
@@ -93,3 +93,6 @@ acceptance-phase05: ## Run Phase 5 acceptance checks.
 
 acceptance-phase06: ## Run Phase 6 acceptance checks.
 	@tests/acceptance/phase06.sh
+
+acceptance-phase07: ## Run Phase 7 acceptance checks.
+	@tests/acceptance/phase07.sh

@@ -9,12 +9,18 @@ source "${ROOT_DIR}/infra/lib/common.sh"
 
 require_cmd docker
 
-for app in checkout pricing inventory; do
-  image="mesh-loop/${app}:${SAMPLE_APP_VERSION}"
+images=(
+  "mesh-loop/checkout:${SAMPLE_APP_VERSION}"
+  "mesh-loop/pricing:${SAMPLE_APP_VERSION}"
+  "mesh-loop/inventory:${SAMPLE_APP_VERSION}"
+  "mesh-loop/portal-api:${PORTAL_API_VERSION}"
+)
+
+for image in "${images[@]}"; do
   if docker image inspect "${image}" >/dev/null 2>&1; then
-    log "Removing local sample image ${image}"
+    log "Removing local image ${image}"
     docker image rm "${image}" >/dev/null
   else
-    log "Local sample image ${image} is already absent"
+    log "Local image ${image} is already absent"
   fi
 done
