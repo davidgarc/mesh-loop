@@ -1,0 +1,38 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: mesh-loop-apps
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: http://gitea.local/mesh/gitops
+        revision: main
+        directories:
+          - path: apps/*/*
+  template:
+    metadata:
+      name: 'app-{{ .path.basename }}'
+      labels:
+        app.kubernetes.io/part-of: mesh-loop
+        mesh-loop.dev/generated-by: apps-appset
+    spec:
+      project: mesh-loop
+      source:
+        repoURL: http://gitea.local/mesh/gitops
+        targetRevision: main
+        path: '{{ .path.path }}'
+      destination:
+        name: '{{ index .path.segments 1 }}'
+        namespace: '{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

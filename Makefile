@@ -1,0 +1,85 @@
+SHELL := /usr/bin/env bash
+LOG_DIR := .logs
+
+.PHONY: help doctor up demo status pause resume reset-demo down nuke \
+	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
+	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
+	acceptance-phase02 acceptance-phase03
+
+define not_implemented
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 3)."
+endef
+
+define run_logged
+	@mkdir -p "$(LOG_DIR)"
+	@log="$(LOG_DIR)/$@-$$(date +%Y%m%d-%H%M%S).log"; \
+	printf 'Writing log to %s\n' "$$log"; \
+	{ $(1); } 2>&1 | tee "$$log"; \
+	status=$${PIPESTATUS[0]}; \
+	exit "$$status"
+endef
+
+help: ## List available targets.
+	@printf '%s\n' "mesh-loop targets"
+	@printf '%s\n' ""
+	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+doctor: ## Pre-flight host checks.
+	$(call run_logged,infra/bootstrap/doctor.sh)
+
+up: ## Create the local multi-cluster platform.
+	$(call run_logged,infra/bootstrap/00-kind.sh && infra/bootstrap/10-metallb.sh && infra/bootstrap/20-gitea.sh && infra/bootstrap/30-root-ca.sh && infra/bootstrap/35-seed-gitops.sh && infra/bootstrap/40-argocd.sh && infra/bootstrap/50-register-clusters.sh && infra/bootstrap/60-root-app.sh)
+
+demo: ## Prepare and open the executive demo.
+	$(not_implemented)
+
+status: ## Print platform status.
+	$(call run_logged,infra/bootstrap/status.sh)
+
+pause: ## Stop Kind node containers while preserving state.
+	$(call run_logged,infra/bootstrap/pause.sh)
+
+resume: ## Restart paused Kind node containers.
+	$(call run_logged,infra/bootstrap/resume.sh)
+
+reset-demo: ## Reset portal and GitOps demo state to scene zero.
+	$(not_implemented)
+
+down: ## Destroy clusters and remove demo host/network artifacts.
+	$(call run_logged,infra/bootstrap/down.sh)
+
+nuke: ## Fully remove demo runtime artifacts and local images.
+	$(call run_logged,infra/bootstrap/nuke.sh)
+
+demo-zero-trust: ## Run the zero-trust access-flow demo.
+	$(not_implemented)
+
+demo-failover: ## Run the cross-cluster failover demo.
+	$(not_implemented)
+
+demo-shift-90-10: ## Apply 90/10 east/west traffic weights.
+	$(not_implemented)
+
+demo-shift-50-50: ## Apply 50/50 east/west traffic weights.
+	$(not_implemented)
+
+demo-shift-0-100: ## Apply 0/100 east/west traffic weights.
+	$(not_implemented)
+
+demo-call-trace: ## Show repeated /whoami results from checkout.
+	$(not_implemented)
+
+smoke: ## Run smoke tests.
+	$(not_implemented)
+
+acceptance-phase00: ## Run Phase 0 acceptance checks.
+	@tests/acceptance/phase00.sh
+
+acceptance-phase01: ## Run Phase 1 acceptance checks.
+	@tests/acceptance/phase01.sh
+
+acceptance-phase02: ## Run Phase 2 acceptance checks.
+	@tests/acceptance/phase02.sh
+
+acceptance-phase03: ## Run Phase 3 acceptance checks.
+	@tests/acceptance/phase03.sh

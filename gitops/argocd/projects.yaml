@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: mesh-loop
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  description: mesh-loop local showcase applications
+  sourceRepos:
+    - http://gitea.local/mesh/gitops
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: '*'
+    - name: east
+      namespace: '*'
+    - name: west
+      namespace: '*'
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'

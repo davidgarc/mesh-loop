@@ -1,0 +1,3 @@
+.logs/
+infra/metallb/generated/
+infra/certs/work/

@@ -1,0 +1,51 @@
+# Architecture
+
+Phase 1 creates three Kind clusters, each attached to its own Docker network.
+MetalLB runs in L2 mode on each cluster, with address pools derived from the
+corresponding Docker network subnet.
+
+Phase 2 adds local runtime Git on the management cluster. Bootstrap scripts
+deploy Gitea, create the `mesh/gitops` repo, generate demo-only CA Secret
+manifests, and push the local `gitops/` tree into Gitea.
+
+Phase 3 adds Argo CD on `mgmt`, registers `east` and `west` as managed
+clusters, and applies the root app-of-apps from the local Gitea repository.
+
+```mermaid
+flowchart LR
+  GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
+  Bootstrap --> Gitea[Local Gitea on mgmt]
+  Gitea --> ArgoCD[ArgoCD on mgmt]
+  ArgoCD --> East[east workload cluster]
+  ArgoCD --> West[west workload cluster]
+  Portal[Portal on mgmt] --> Gitea
+```
+
+## Phase 1 Topology
+
+| Cluster | Context | Docker network | Docker subnet |
+| --- | --- | --- | --- |
+| `mgmt` | `kind-mgmt` | `mesh-mgmt` | `10.201.0.0/16` |
+| `east` | `kind-east` | `mesh-east` | `10.202.0.0/16` |
+| `west` | `kind-west` | `mesh-west` | `10.203.0.0/16` |
+
+Each cluster has one control-plane node and one worker node. MetalLB pools are
+derived from the Docker subnet as `.255.200-.255.250` for each `/16` network.
+
+## Phase 2 Runtime Git
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Gitea | `mgmt`, namespace `mesh-git` | Pinned to `gitea/gitea:1.26.0`. |
+| Runtime repo | `mesh/gitops` | Seeded from local `gitops/` on `make up`. |
+| In-cluster URL | `http://gitea.local/mesh/gitops` | Resolved through `local/gitea` ExternalName service. |
+| Demo CA manifests | `gitops/platform/certs/` | Root CA plus east/west Istio `cacerts` Secret YAML. |
+
+## Phase 3 GitOps Control Plane
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Argo CD | `mgmt`, namespace `argocd` | Pinned to `v3.3.7`. |
+| Root app | `mesh-loop-root` | Syncs path `argocd` from `http://gitea.local/mesh/gitops`. |
+| Workload clusters | `east`, `west` | Registered through Argo CD cluster Secrets. |
+| Scene-zero children | none | ApplicationSets exist but generate no child Applications yet. |

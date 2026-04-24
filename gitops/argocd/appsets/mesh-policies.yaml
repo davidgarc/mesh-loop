@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: mesh-loop-policies
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: http://gitea.local/mesh/gitops
+        revision: main
+        directories:
+          - path: mesh-policies/*/*
+  template:
+    metadata:
+      name: 'mesh-policy-{{ index .path.segments 1 }}-{{ .path.basename }}'
+      labels:
+        app.kubernetes.io/part-of: mesh-loop
+        mesh-loop.dev/generated-by: mesh-policies-appset
+    spec:
+      project: mesh-loop
+      source:
+        repoURL: http://gitea.local/mesh/gitops
+        targetRevision: main
+        path: '{{ .path.path }}'
+      destination:
+        name: '{{ index .path.segments 1 }}'
+        namespace: istio-system
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
