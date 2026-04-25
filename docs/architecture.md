@@ -33,6 +33,12 @@ Phase 8 adds the React portal frontend on `mgmt`. Bootstrap builds and loads a
 static Nginx image; Argo CD deploys it from `platform/mgmt/portal-web`. Browser
 traffic hits `portal-web`, which proxies `/api/*` to `portal-api`.
 
+Phase 9 completes the access-request flow. The portal API records requests in
+SQLite, commits approved grants into `gitops/mesh-policies/<cluster>/<app>/`,
+and deletes those grants on revocation. The `mesh-loop-policies` ApplicationSet
+reconciles default-deny and caller-specific `AuthorizationPolicy` resources to
+the workload clusters.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -49,6 +55,8 @@ flowchart LR
   PortalWeb -->|/api proxy| PortalAPI
   PortalAPI -->|Gitea HTTP API| Gitea
   PortalAPI -->|SQLite PVC| PortalDB[(portal.db)]
+  PortalAPI -->|approved grants| PolicyTree[mesh-policies]
+  PolicyTree -->|ApplicationSet| East
 ```
 
 ## Phase 1 Topology
@@ -127,3 +135,19 @@ Application per cluster/app pair, named `app-<cluster>-<app>`.
 | Screens | Apps, Access Requests, Catalog | Persona switcher sends `X-Persona` on API calls. |
 | API access | Nginx `/api/*` proxy | Avoids CORS and keeps browser traffic local to the portal service. |
 | Status polling | `GET /apps/{id}/status` | Portal API reads Argo CD Application status with scoped RBAC. |
+| Grant display | Catalog app detail | Shows active approved grants, callee-side revoke, and opens the request form for that app. |
+
+## Phase 9 Access Requests
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Request store | SQLite `access_requests` table | Tracks PENDING, APPROVED, DENIED, and REVOKED requests. |
+| Policy Git writes | `gitops/mesh-policies/<callee-cluster>/<callee-app>/from-<caller>.yaml` | Approval writes an Istio `AuthorizationPolicy`; revocation deletes it. |
+| Baseline deny | `gitops/mesh-policies/*/pricing/00-default-deny.yaml` | Empty `ALLOW` policy denies unmatched callers to `pricing`. |
+| ApplicationSet | `mesh-loop-policies` | Watches `mesh-policies/*/*`, syncs every 10s, and prunes removed grants. |
+| Demo | `make demo-zero-trust` | Proves deny-before-approval, approval, deny-without-Git-change, and revoke. |
+
+Generated grants currently enforce source identity
+(`mesh.local/ns/<namespace>/sa/default`) and port at ambient L4. The requested
+path is stored as a policy annotation for auditability; path-level enforcement
+requires a waypoint/L7 policy layer and is intentionally not faked.

@@ -5,10 +5,10 @@ LOG_DIR := .logs
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
-	acceptance-phase06 acceptance-phase07 acceptance-phase08
+	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09
 
 define not_implemented
-	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 8)."
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 9)."
 endef
 
 define run_logged
@@ -53,7 +53,7 @@ nuke: ## Fully remove demo runtime artifacts and local images.
 	$(call run_logged,infra/bootstrap/nuke.sh)
 
 demo-zero-trust: ## Run the zero-trust access-flow demo.
-	$(not_implemented)
+	$(call run_logged,bash demos/zero-trust.sh)
 
 demo-failover: ## Run the cross-cluster failover demo.
 	$(not_implemented)
@@ -99,3 +99,6 @@ acceptance-phase07: ## Run Phase 7 acceptance checks.
 
 acceptance-phase08: ## Run Phase 8 acceptance checks.
 	@tests/acceptance/phase08.sh
+
+acceptance-phase09: ## Run Phase 9 acceptance checks.
+	@tests/acceptance/phase09.sh

@@ -1,0 +1,14 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: default-deny
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: baseline
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pricing
+  action: ALLOW
+  rules: []

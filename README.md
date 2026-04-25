@@ -7,19 +7,19 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 8: the portal frontend. `make up`
+This repository is at Phase 9: the access-request flow. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
 generates demo-only mesh CA material and remote cluster credentials, builds and
 loads local sample app, portal API, and portal web images, seeds a local
 `mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
 applies the root app-of-apps, deploys ambient platform slices plus east-west
 gateways to both workload clusters, deploys `checkout`, `pricing`, and
-`inventory` through the apps ApplicationSet, and runs the portal backend and
-frontend on `mgmt`.
+`inventory` plus default-deny pricing policies through ApplicationSets, and
+runs the portal backend and frontend on `mgmt`.
 
 ## Prerequisites
 
-Phase 8 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
+Phase 9 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
 npm, GNU-compatible `make`, and network access the first time pinned images,
 manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
 packages, Node packages, and Playwright Chromium are pulled.
@@ -30,7 +30,7 @@ packages, Node packages, and Playwright Chromium are pulled.
 make help
 make doctor
 make up
-make acceptance-phase08
+make acceptance-phase09
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -45,10 +45,12 @@ The planned lifecycle is:
   generate demo CA material, seed runtime Git, install Argo CD, register
   workload clusters, generate remote secrets, build/load sample app images,
   build/load the portal API and web images, seed the portal Gitea token Secret,
-  apply the root app, and deploy ambient platforms plus sample apps to `east`
-  and `west`.
+  apply the root app, and deploy ambient platforms plus sample apps and mesh
+  policies to `east` and `west`.
 - `make demo`: prepare the executive demo, local hostnames, browser tabs, and
   talking points.
+- `make demo-zero-trust`: run the Phase 9 request, approve, deny, and revoke
+  access-flow demo.
 - `make status`: print current cluster and MetalLB health.
 - `make pause`: stop Kind node containers while preserving state.
 - `make resume`: restart a paused Phase 1 environment.
@@ -109,6 +111,10 @@ The app manifests live under `gitops/apps/<cluster>/<app>/` and are reconciled
 by the `mesh-loop-apps` ApplicationSet. Each namespace is labeled for ambient
 mode.
 
+Phase 9 also seeds default-deny `AuthorizationPolicy` resources for `pricing`
+under `gitops/mesh-policies/<cluster>/pricing/`. Access is restored only when
+the portal commits a caller-specific grant into that same tree.
+
 ## Portal Backend
 
 The backend lives under `portal/api/`. It is a Python 3.12 FastAPI app
@@ -122,15 +128,20 @@ kubectl --context kind-mgmt -n portal port-forward svc/portal-api 28080:80
 `POST /apps` accepts `name`, `owner`, `namespace`, `cluster`, `image`, `port`,
 and `replicas`, commits a generated ambient Namespace, Deployment, and Service
 to `gitops/apps/<cluster>/<name>/app.yaml` in Gitea, and stores metadata in
-SQLite. `GET /apps`, `GET /catalog`, and the initial `access-requests` routes
-are available for the Phase 8 frontend.
+SQLite. `GET /apps` and `GET /catalog` include the seeded sample apps. The
+`access-requests` routes support submit, approve, deny, and revoke; approval
+commits `gitops/mesh-policies/<callee-cluster>/<callee-app>/from-<caller>.yaml`
+and revocation removes it.
 
 ## Portal Frontend
 
-The Phase 8 frontend lives under `portal/web/`. It is a React 18, Vite,
+The frontend lives under `portal/web/`. It is a React 18, Vite,
 Tailwind, TanStack Query, and shadcn-style component SPA with three screens:
-Apps, Access Requests, and Catalog. The GitOps deployment is `portal-web` on
-`mgmt`; port-forward it with:
+Apps, Access Requests, and Catalog. The Access Requests screen submits requests
+and exposes approve, deny, and revoke actions; the Catalog app detail shows
+active grants with a callee-side revoke action and can open the request form
+with the selected app prefilled as caller. The GitOps deployment is `portal-web`
+on `mgmt`; port-forward it with:
 
 ```sh
 kubectl --context kind-mgmt -n portal port-forward svc/portal-web 23000:80

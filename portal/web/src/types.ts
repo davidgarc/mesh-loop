@@ -55,3 +55,15 @@ export type AccessRequest = {
   created_at: string;
   updated_at: string;
 };
+
+export type AccessRequestPayload = {
+  caller_app_id: number;
+  callee_app_id: number;
+  port: number;
+  path: string;
+  justification: string;
+};
+
+export type AccessRequestDecision = {
+  comment: string;
+};

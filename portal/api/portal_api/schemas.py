@@ -79,6 +79,10 @@ class AccessRequestCreate(BaseModel):
     justification: str = Field(min_length=3, max_length=1000)
 
 
+class AccessRequestDecision(BaseModel):
+    comment: str = Field(default="", max_length=1000)
+
+
 class AccessRequestRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

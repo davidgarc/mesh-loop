@@ -1,5 +1,7 @@
 import type {
   AccessRequest,
+  AccessRequestDecision,
+  AccessRequestPayload,
   AppCreateResponse,
   AppPayload,
   AppStatus,
@@ -52,4 +54,47 @@ export function listCatalog(persona: string): Promise<CatalogApp[]> {
 
 export function listAccessRequests(persona: string): Promise<AccessRequest[]> {
   return request<AccessRequest[]>("/access-requests", persona);
+}
+
+export function createAccessRequest(
+  persona: string,
+  payload: AccessRequestPayload,
+): Promise<AccessRequest> {
+  return request<AccessRequest>("/access-requests", persona, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveAccessRequest(
+  persona: string,
+  requestId: number,
+  payload: AccessRequestDecision,
+): Promise<AccessRequest> {
+  return request<AccessRequest>(`/access-requests/${requestId}/approve`, persona, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function denyAccessRequest(
+  persona: string,
+  requestId: number,
+  payload: AccessRequestDecision,
+): Promise<AccessRequest> {
+  return request<AccessRequest>(`/access-requests/${requestId}/deny`, persona, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeAccessRequest(
+  persona: string,
+  requestId: number,
+  payload: AccessRequestDecision,
+): Promise<AccessRequest> {
+  return request<AccessRequest>(`/access-requests/${requestId}/revoke`, persona, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

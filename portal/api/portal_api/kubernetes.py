@@ -88,3 +88,29 @@ class InClusterKubernetesClient:
             raise KubernetesClientError(
                 f"Kubernetes API request failed: status={response.status_code} body={response.text}"
             )
+
+    def request_application_refresh(self, name: str) -> None:
+        response = httpx.patch(
+            f"{self._base_url}/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/{name}",
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "Content-Type": "application/merge-patch+json",
+            },
+            json={
+                "metadata": {
+                    "annotations": {
+                        "argocd.argoproj.io/refresh": "hard",
+                    }
+                }
+            },
+            verify=str(self._ca_path),
+            timeout=10.0,
+        )
+        if response.status_code == 404:
+            raise KubernetesClientError(f"Application {name} was not found")
+        if response.status_code == 403:
+            raise KubernetesClientError("portal API is not authorized to refresh Applications")
+        if not response.is_success:
+            raise KubernetesClientError(
+                f"Kubernetes API request failed: status={response.status_code} body={response.text}"
+            )

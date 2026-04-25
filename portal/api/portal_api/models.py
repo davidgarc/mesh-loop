@@ -11,6 +11,7 @@ class AccessRequestStatus(StrEnum):
     pending = "PENDING"
     approved = "APPROVED"
     denied = "DENIED"
+    revoked = "REVOKED"
 
 
 class AppModel(Base):

@@ -114,3 +114,24 @@
 - If an onboarded app remains `Missing`, inspect the apps ApplicationSet
   refresh annotation and controller logs:
   `kubectl --context kind-mgmt -n argocd logs deploy/argocd-applicationset-controller`.
+
+## Phase 9 Checks
+
+- `make acceptance-phase09` runs `make demo-zero-trust`, which verifies
+  deny-before-approval, browser submit/approve, Git policy commit, Argo CD
+  policy sync, live traffic success, deny, revoke, and deny-after-revoke.
+- Approved grants are committed under
+  `mesh-policies/<callee-cluster>/<callee-app>/from-<caller>.yaml` in the
+  runtime Gitea repo and reconciled by the `mesh-loop-policies` ApplicationSet.
+- The pricing baseline deny policy is
+  `gitops/mesh-policies/<cluster>/pricing/00-default-deny.yaml`.
+- If a grant is committed but traffic stays denied, inspect the policy app:
+  `kubectl --context kind-mgmt -n argocd describe application mesh-policy-east-pricing`.
+- If approval succeeds in the UI but no child policy appears, check the
+  ApplicationSet refresh path:
+  `kubectl --context kind-mgmt -n argocd get applicationset mesh-loop-policies -o yaml`.
+- If the policy app stays on an old revision, inspect the hard-refresh
+  annotation on `mesh-policy-east-pricing`.
+- If the demo script fails at the browser step, rerun
+  `npm --prefix portal/web exec -- playwright install chromium` and inspect
+  `portal/web/test-results/`.

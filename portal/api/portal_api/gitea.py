@@ -80,6 +80,29 @@ class GiteaClient:
             raise GiteaClientError("Gitea did not return a commit SHA")
         return GiteaCommit(path=path, branch=self._branch, commit_sha=commit_sha)
 
+    def delete_file(self, path: str, message: str) -> GiteaCommit:
+        existing = self.get_file(path)
+        if existing is None:
+            return GiteaCommit(path=path, branch=self._branch, commit_sha="")
+
+        response = httpx.request(
+            "DELETE",
+            self._url(f"/contents/{path}"),
+            headers=self._headers,
+            json={
+                "branch": self._branch,
+                "message": message,
+                "sha": existing.sha,
+            },
+            timeout=15.0,
+        )
+        self._raise_for_status(response)
+        payload = response.json()
+        commit_sha = payload.get("commit", {}).get("sha") or payload.get("commit", {}).get("id")
+        if not commit_sha:
+            raise GiteaClientError("Gitea did not return a commit SHA")
+        return GiteaCommit(path=path, branch=self._branch, commit_sha=commit_sha)
+
     def _url(self, suffix: str) -> str:
         return f"{self._base_url}/api/v1/repos/{self._owner}/{self._repo}{suffix}"
 

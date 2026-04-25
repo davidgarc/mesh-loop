@@ -1,14 +1,30 @@
 from difflib import unified_diff
+from typing import Protocol
 
 from portal_api.schemas import AppCreate
 
+MESH_TRUST_DOMAIN = "mesh.local"
+
+
+class MeshPolicyApp(Protocol):
+    name: str
+    namespace: str
+    cluster: str
+
 
 def yaml_quote(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    escaped = (
+        value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    )
+    return f'"{escaped}"'
 
 
 def app_git_path(app: AppCreate) -> str:
     return f"apps/{app.cluster}/{app.name}/app.yaml"
+
+
+def mesh_policy_git_path(caller: MeshPolicyApp, callee: MeshPolicyApp) -> str:
+    return f"mesh-policies/{callee.cluster}/{callee.name}/from-{caller.name}.yaml"
 
 
 def render_app_manifest(app: AppCreate) -> str:
@@ -76,6 +92,53 @@ spec:
     - name: http
       port: {app.port}
       targetPort: http
+"""
+
+
+def render_authorization_policy(
+    *,
+    request_id: int,
+    caller: MeshPolicyApp,
+    callee: MeshPolicyApp,
+    port: int,
+    path: str,
+    decision_comment: str,
+) -> str:
+    policy_name = f"from-{caller.name}"
+    caller_ref = yaml_quote(f"{caller.cluster}/{caller.namespace}/{caller.name}")
+    callee_ref = yaml_quote(f"{callee.cluster}/{callee.namespace}/{callee.name}")
+    requested_path = yaml_quote(path)
+    comment = yaml_quote(decision_comment)
+    principal = yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/{caller.namespace}/sa/default")
+
+    return f"""apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {policy_name}
+  namespace: {callee.namespace}
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: portal-api
+    mesh-loop.dev/access-request-id: "{request_id}"
+  annotations:
+    mesh-loop.dev/caller: {caller_ref}
+    mesh-loop.dev/callee: {callee_ref}
+    mesh-loop.dev/requested-path: {requested_path}
+    mesh-loop.dev/decision-comment: {comment}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {callee.name}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - {principal}
+      to:
+        - operation:
+            ports:
+              - "{port}"
 """
 
 

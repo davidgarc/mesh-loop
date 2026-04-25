@@ -7,34 +7,47 @@ import {
 } from "@tanstack/react-query";
 import {
   Activity,
+  Ban,
   Boxes,
   CheckCircle2,
-  Code2,
   GitBranch,
   Inbox,
   LayoutGrid,
   RadioTower,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import type { ButtonHTMLAttributes, FormEvent, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
+  approveAccessRequest,
   createApp,
+  createAccessRequest,
+  denyAccessRequest,
   getAppStatus,
   listAccessRequests,
   listApps,
   listCatalog,
+  revokeAccessRequest,
 } from "./api";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { Input, Label, Select, Textarea } from "./components/ui/form";
-import type { AppCreateResponse, AppPayload, AppStatus, Cluster, PortalApp } from "./types";
+import type {
+  AccessRequest,
+  AccessRequestPayload,
+  AppCreateResponse,
+  AppPayload,
+  AppStatus,
+  Cluster,
+  PortalApp,
+} from "./types";
 
-const personas = ["team-commerce", "team-platform", "team-fulfillment"];
+const personas = ["team-commerce", "team-pricing", "team-platform", "team-fulfillment"];
 type Screen = "apps" | "requests" | "catalog";
 
 const initialPayload: AppPayload = {
@@ -50,6 +63,7 @@ const initialPayload: AppPayload = {
 export function App(): JSX.Element {
   const [persona, setPersona] = useState(personas[0]);
   const [screen, setScreen] = useState<Screen>("apps");
+  const [requestDraft, setRequestDraft] = useState<Partial<AccessRequestPayload>>({});
 
   return (
     <QueryClientProviderShell>
@@ -72,8 +86,16 @@ export function App(): JSX.Element {
           </nav>
 
           {screen === "apps" && <AppsScreen persona={persona} />}
-          {screen === "requests" && <RequestsScreen persona={persona} />}
-          {screen === "catalog" && <CatalogScreen persona={persona} />}
+          {screen === "requests" && <RequestsScreen persona={persona} draft={requestDraft} />}
+          {screen === "catalog" && (
+            <CatalogScreen
+              persona={persona}
+              onRequestAccess={(callerAppId) => {
+                setRequestDraft({ caller_app_id: callerAppId });
+                setScreen("requests");
+              }}
+            />
+          )}
         </div>
       </div>
     </QueryClientProviderShell>
@@ -104,7 +126,7 @@ function Header({
         </h1>
         <p className="mt-4 max-w-2xl text-base font-medium leading-7 text-slate-600">
           Commit Kubernetes manifests to local Gitea, let Argo CD reconcile them, and keep
-          ownership visible before access workflows arrive in Phase 9.
+          access grants reviewable before traffic is allowed through the mesh.
         </p>
       </div>
       <div className="min-w-64 rounded-[1.7rem] border border-slate-200 bg-white/80 p-4">
@@ -345,15 +367,39 @@ function StatusPanel({
   );
 }
 
-function CatalogScreen({ persona }: { persona: string }): JSX.Element {
+function CatalogScreen({
+  persona,
+  onRequestAccess,
+}: {
+  persona: string;
+  onRequestAccess: (callerAppId: number) => void;
+}): JSX.Element {
+  const queryClient = useQueryClient();
   const catalogQuery = useQuery({
     queryKey: ["catalog", persona],
     queryFn: () => listCatalog(persona),
     refetchInterval: 10_000,
   });
+  const requestsQuery = useQuery({
+    queryKey: ["access-requests", persona, "catalog"],
+    queryFn: () => listAccessRequests(persona),
+    refetchInterval: 10_000,
+  });
+  const revokeMutation = useMutation({
+    mutationFn: ({ id, comment }: { id: number; comment: string }) =>
+      revokeAccessRequest(persona, id, { comment }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["access-requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+  });
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected =
     catalogQuery.data?.find((item) => item.app.id === selectedId) ?? catalogQuery.data?.[0];
+  const appById = new Map((catalogQuery.data ?? []).map((item) => [item.app.id, item.app]));
+  const grants = (requestsQuery.data ?? []).filter(
+    (request) => request.callee_app_id === selected?.app.id && request.status === "APPROVED",
+  );
 
   return (
     <main className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
@@ -394,12 +440,68 @@ function CatalogScreen({ persona }: { persona: string }): JSX.Element {
               <Metric label="Namespace" value={selected.app.namespace} />
               <Metric label="Access requests" value={String(selected.requested_access_count)} />
             </div>
-            <a
-              className="mt-6 inline-flex rounded-full bg-slate-950 px-5 py-3 text-sm font-black text-white"
-              href={`http://kiali.mesh.local/kiali/console/namespaces/${selected.app.namespace}`}
-            >
-              Open Kiali topology
-            </a>
+            <div className="mt-6 rounded-3xl border border-slate-200 bg-white/70 p-4">
+              <div className="flex items-center justify-between">
+                <h4 className="font-black">Current grants</h4>
+                <Badge>{grants.length} active</Badge>
+              </div>
+              <div className="mt-4 space-y-3">
+                {grants.length === 0 ? (
+                  <p className="text-sm font-semibold text-slate-500">
+                    No approved callers yet.
+                  </p>
+                ) : (
+                  grants.map((grant) => {
+                    const caller = appById.get(grant.caller_app_id);
+                    return (
+                      <div
+                        key={grant.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-100 p-3"
+                      >
+                        <div>
+                          <p className="font-black">
+                            {caller?.name ?? `app-${grant.caller_app_id}`}
+                          </p>
+                          <p className="text-sm font-semibold text-slate-500">
+                            {grant.path} on {grant.port}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() =>
+                            revokeMutation.mutate({
+                              id: grant.id,
+                              comment: `Revoked by ${persona} from catalog`,
+                            })
+                          }
+                          disabled={revokeMutation.isPending}
+                        >
+                          <RotateCcw className="mr-2 h-4 w-4" />
+                          Revoke
+                        </Button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Button type="button" onClick={() => onRequestAccess(selected.app.id)}>
+                Request access to another app
+              </Button>
+              <a
+                className="inline-flex rounded-full bg-slate-950 px-5 py-3 text-sm font-black text-white"
+                href={`http://kiali.mesh.local/kiali/console/namespaces/${selected.app.namespace}`}
+              >
+                Open Kiali topology
+              </a>
+            </div>
+            {revokeMutation.error && (
+              <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
+                {(revokeMutation.error as Error).message}
+              </p>
+            )}
           </>
         ) : (
           <p>No catalog entries yet.</p>
@@ -409,33 +511,203 @@ function CatalogScreen({ persona }: { persona: string }): JSX.Element {
   );
 }
 
-function RequestsScreen({ persona }: { persona: string }): JSX.Element {
+function RequestsScreen({
+  persona,
+  draft,
+}: {
+  persona: string;
+  draft: Partial<AccessRequestPayload>;
+}): JSX.Element {
+  const [payload, setPayload] = useState<AccessRequestPayload>({
+    caller_app_id: 0,
+    callee_app_id: 0,
+    port: 8080,
+    path: "/whoami",
+    justification: "Checkout needs pricing for order totals.",
+  });
+  const [decisionComments, setDecisionComments] = useState<Record<number, string>>({});
+  const queryClient = useQueryClient();
+  const appsQuery = useQuery({
+    queryKey: ["apps", persona, "requests"],
+    queryFn: () => listApps(persona),
+  });
   const requestsQuery = useQuery({
     queryKey: ["access-requests", persona],
     queryFn: () => listAccessRequests(persona),
     refetchInterval: 10_000,
   });
+  const apps = appsQuery.data ?? [];
+  const appById = new Map(apps.map((app) => [app.id, app]));
+  const createMutation = useMutation({
+    mutationFn: () => createAccessRequest(persona, payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["access-requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+  });
+  const approveMutation = useMutation({
+    mutationFn: ({ id, comment }: { id: number; comment: string }) =>
+      approveAccessRequest(persona, id, { comment }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["access-requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+  });
+  const denyMutation = useMutation({
+    mutationFn: ({ id, comment }: { id: number; comment: string }) =>
+      denyAccessRequest(persona, id, { comment }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["access-requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+  });
+  const revokeMutation = useMutation({
+    mutationFn: ({ id, comment }: { id: number; comment: string }) =>
+      revokeAccessRequest(persona, id, { comment }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["access-requests"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    },
+  });
+
+  useEffect(() => {
+    if (apps.length === 0 || payload.caller_app_id !== 0 || payload.callee_app_id !== 0) {
+      return;
+    }
+
+    const checkout = apps.find((app) => app.cluster === "east" && app.name === "checkout");
+    const pricing = apps.find((app) => app.cluster === "east" && app.name === "pricing");
+    setPayload((current) => ({
+      ...current,
+      caller_app_id: checkout?.id ?? apps[0].id,
+      callee_app_id: pricing?.id ?? apps.find((app) => app.id !== apps[0].id)?.id ?? apps[0].id,
+    }));
+  }, [apps, payload.caller_app_id, payload.callee_app_id]);
+
+  useEffect(() => {
+    if (!draft.caller_app_id && !draft.callee_app_id) {
+      return;
+    }
+
+    setPayload((current) => {
+      const next = { ...current, ...draft };
+      if (next.caller_app_id === next.callee_app_id) {
+        const replacement = apps.find((app) => app.id !== next.caller_app_id);
+        if (replacement) {
+          next.callee_app_id = replacement.id;
+        }
+      }
+      return next;
+    });
+  }, [apps, draft]);
+
+  function updatePayload<K extends keyof AccessRequestPayload>(
+    key: K,
+    value: AccessRequestPayload[K],
+  ): void {
+    setPayload((current) => ({ ...current, [key]: value }));
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    createMutation.mutate();
+  }
+
+  function commentFor(request: AccessRequest, fallback: string): string {
+    return decisionComments[request.id] ?? fallback;
+  }
+
+  function updateDecisionComment(requestId: number, comment: string): void {
+    setDecisionComments((current) => ({ ...current, [requestId]: comment }));
+  }
 
   return (
     <main className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
       <Card className="bg-slate-950 text-white">
-        <Badge className="bg-amber-100 text-amber-800">Phase 9 preview</Badge>
+        <Badge className="bg-emerald-100 text-emerald-800">FR-4 access flow</Badge>
         <h2 className="mt-3 text-3xl font-black tracking-[-0.04em]">Access Requests</h2>
         <p className="mt-3 text-sm leading-6 text-slate-300">
-          Phase 8 renders the inbox and request surface. Approval, deny, revoke, and policy commits
-          arrive in Phase 9.
+          Submit a request, approve it from the inbox, and the portal commits an
+          AuthorizationPolicy into the mesh-policies GitOps tree.
         </p>
-        <div className="mt-6 grid gap-3">
-          <Field label="Caller">
-            <Input disabled value="checkout" />
+        <form className="mt-6 grid gap-3" onSubmit={submit}>
+          <Field label="Caller app" htmlFor="caller-app">
+            <Select
+              id="caller-app"
+              value={payload.caller_app_id || ""}
+              onChange={(event) => updatePayload("caller_app_id", Number(event.target.value))}
+              required
+            >
+              <option value="" disabled>
+                Choose caller
+              </option>
+              {apps.map((app) => (
+                <option key={`caller-${app.id}`} value={app.id}>
+                  {app.name} ({app.cluster})
+                </option>
+              ))}
+            </Select>
           </Field>
-          <Field label="Callee">
-            <Input disabled value="pricing" />
+          <Field label="Callee app" htmlFor="callee-app">
+            <Select
+              id="callee-app"
+              value={payload.callee_app_id || ""}
+              onChange={(event) => updatePayload("callee_app_id", Number(event.target.value))}
+              required
+            >
+              <option value="" disabled>
+                Choose callee
+              </option>
+              {apps.map((app) => (
+                <option key={`callee-${app.id}`} value={app.id}>
+                  {app.name} ({app.cluster})
+                </option>
+              ))}
+            </Select>
           </Field>
-          <Field label="Justification">
-            <Textarea disabled value="Checkout needs pricing for order totals." />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Port" htmlFor="access-port">
+              <Input
+                id="access-port"
+                type="number"
+                min="1"
+                max="65535"
+                value={payload.port}
+                onChange={(event) => updatePayload("port", Number(event.target.value))}
+                required
+              />
+            </Field>
+            <Field label="Path" htmlFor="access-path">
+              <Input
+                id="access-path"
+                value={payload.path}
+                onChange={(event) => updatePayload("path", event.target.value)}
+                required
+              />
+            </Field>
+          </div>
+          <Field label="Justification" htmlFor="access-justification">
+            <Textarea
+              id="access-justification"
+              value={payload.justification}
+              onChange={(event) => updatePayload("justification", event.target.value)}
+              required
+            />
           </Field>
-        </div>
+          <Button
+            type="submit"
+            disabled={createMutation.isPending || payload.caller_app_id === payload.callee_app_id}
+            data-testid="submit-access-request"
+          >
+            <Send className="mr-2 h-4 w-4" />
+            {createMutation.isPending ? "Submitting..." : "Submit request"}
+          </Button>
+        </form>
+        {createMutation.error && (
+          <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
+            {(createMutation.error as Error).message}
+          </p>
+        )}
       </Card>
       <Card>
         <h3 className="text-xl font-black">Inbox</h3>
@@ -445,17 +717,109 @@ function RequestsScreen({ persona }: { persona: string }): JSX.Element {
               No requests yet.
             </p>
           ) : (
-            requestsQuery.data?.map((request) => (
-              <div key={request.id} className="rounded-3xl border border-slate-200 bg-white/75 p-4">
+            requestsQuery.data?.map((request) => {
+              const caller = appById.get(request.caller_app_id);
+              const callee = appById.get(request.callee_app_id);
+              const approvalComment = commentFor(request, `Approved by ${persona}`);
+              const denyComment = commentFor(request, `Denied by ${persona}`);
+              const revokeComment = commentFor(request, `Revoked by ${persona}`);
+              return (
+                <div
+                  key={request.id}
+                  className="rounded-3xl border border-slate-200 bg-white/75 p-4"
+                  data-testid="request-row"
+                >
                 <div className="flex items-center justify-between">
-                  <span className="font-black">Request #{request.id}</span>
-                  <Badge>{request.status}</Badge>
+                  <span className="font-black">
+                    {caller?.name ?? `app-${request.caller_app_id}`} to{" "}
+                    {callee?.name ?? `app-${request.callee_app_id}`}
+                  </span>
+                  <Badge tone={request.status === "APPROVED" ? "good" : "warn"}>
+                    {request.status}
+                  </Badge>
                 </div>
+                <p className="mt-2 text-sm font-semibold text-slate-500">
+                  Request #{request.id} · {request.path} on {request.port}
+                </p>
                 <p className="mt-2 text-sm text-slate-600">{request.justification}</p>
+                {request.decision_comment && (
+                  <p className="mt-2 rounded-2xl bg-slate-100 p-3 text-sm font-semibold text-slate-600">
+                    {request.decision_comment}
+                  </p>
+                )}
+                <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
+                  <Input
+                    aria-label={`Decision comment for request ${request.id}`}
+                    value={decisionComments[request.id] ?? ""}
+                    placeholder={
+                      request.status === "APPROVED"
+                        ? "Revocation comment"
+                        : "Approval or denial comment"
+                    }
+                    onChange={(event) => updateDecisionComment(request.id, event.target.value)}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    {request.status === "PENDING" && (
+                      <>
+                        <Button
+                          type="button"
+                          onClick={() =>
+                            approveMutation.mutate({
+                              id: request.id,
+                              comment: approvalComment,
+                            })
+                          }
+                          disabled={approveMutation.isPending}
+                        >
+                          <CheckCircle2 className="mr-2 h-4 w-4" />
+                          Approve
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() =>
+                            denyMutation.mutate({
+                              id: request.id,
+                              comment: denyComment,
+                            })
+                          }
+                          disabled={denyMutation.isPending}
+                        >
+                          <Ban className="mr-2 h-4 w-4" />
+                          Deny
+                        </Button>
+                      </>
+                    )}
+                    {request.status === "APPROVED" && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() =>
+                          revokeMutation.mutate({
+                            id: request.id,
+                            comment: revokeComment,
+                          })
+                        }
+                        disabled={revokeMutation.isPending}
+                      >
+                        <RotateCcw className="mr-2 h-4 w-4" />
+                        Revoke
+                      </Button>
+                    )}
+                  </div>
+                </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
+        {(approveMutation.error || denyMutation.error || revokeMutation.error) && (
+          <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
+            {(
+              (approveMutation.error || denyMutation.error || revokeMutation.error) as Error
+            ).message}
+          </p>
+        )}
       </Card>
     </main>
   );

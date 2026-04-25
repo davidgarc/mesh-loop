@@ -4,12 +4,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from portal_api.config import Settings, get_settings
 from portal_api.db import get_session
-from portal_api.models import AccessRequestModel, AppModel
-from portal_api.schemas import AccessRequestCreate, AccessRequestRead
+from portal_api.gitea import GiteaClient, GiteaClientError
+from portal_api.kubernetes import InClusterKubernetesClient, KubernetesClientError
+from portal_api.models import AccessRequestModel, AccessRequestStatus, AppModel
+from portal_api.schemas import AccessRequestCreate, AccessRequestDecision, AccessRequestRead
+from portal_api.templates import mesh_policy_git_path, render_authorization_policy
 
 router = APIRouter(prefix="/access-requests", tags=["access-requests"])
 SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 @router.get("", response_model=list[AccessRequestRead])
@@ -22,6 +27,9 @@ def create_access_request(
     payload: AccessRequestCreate,
     session: SessionDep,
 ) -> AccessRequestModel:
+    if payload.caller_app_id == payload.callee_app_id:
+        raise HTTPException(status_code=400, detail="caller and callee must be different apps")
+
     app_ids = {payload.caller_app_id, payload.callee_app_id}
     existing_ids = set(session.scalars(select(AppModel.id).where(AppModel.id.in_(app_ids))).all())
     if existing_ids != app_ids:
@@ -38,3 +46,133 @@ def create_access_request(
     session.commit()
     session.refresh(request)
     return request
+
+
+@router.post("/{request_id}/approve", response_model=AccessRequestRead)
+def approve_access_request(
+    request_id: int,
+    payload: AccessRequestDecision,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> AccessRequestModel:
+    request = _get_access_request(session, request_id)
+    if request.status in {AccessRequestStatus.denied, AccessRequestStatus.revoked}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"cannot approve a {request.status.value.lower()} request",
+        )
+
+    caller, callee = _get_request_apps(session, request)
+    policy_path = mesh_policy_git_path(caller, callee)
+    comment = payload.comment.strip() or "Approved through mesh-loop portal"
+    policy = render_authorization_policy(
+        request_id=request.id,
+        caller=caller,
+        callee=callee,
+        port=request.port,
+        path=request.path,
+        decision_comment=comment,
+    )
+
+    try:
+        GiteaClient(settings).upsert_file(
+            path=policy_path,
+            text=policy,
+            message=f"phase-9: approve access request {request.id}",
+        )
+    except GiteaClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    request.status = AccessRequestStatus.approved
+    request.decision_comment = comment
+    session.commit()
+    session.refresh(request)
+    _refresh_mesh_policy_application(callee)
+    return request
+
+
+@router.post("/{request_id}/deny", response_model=AccessRequestRead)
+def deny_access_request(
+    request_id: int,
+    payload: AccessRequestDecision,
+    session: SessionDep,
+) -> AccessRequestModel:
+    request = _get_access_request(session, request_id)
+    if request.status != AccessRequestStatus.pending:
+        raise HTTPException(
+            status_code=409,
+            detail=f"only pending requests can be denied; request is {request.status.value}",
+        )
+
+    comment = payload.comment.strip()
+    if not comment:
+        raise HTTPException(status_code=400, detail="deny requires a comment")
+
+    request.status = AccessRequestStatus.denied
+    request.decision_comment = comment
+    session.commit()
+    session.refresh(request)
+    return request
+
+
+@router.post("/{request_id}/revoke", response_model=AccessRequestRead)
+def revoke_access_request(
+    request_id: int,
+    payload: AccessRequestDecision,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> AccessRequestModel:
+    request = _get_access_request(session, request_id)
+    if request.status == AccessRequestStatus.revoked:
+        return request
+    if request.status != AccessRequestStatus.approved:
+        raise HTTPException(
+            status_code=409,
+            detail=f"only approved requests can be revoked; request is {request.status.value}",
+        )
+
+    caller, callee = _get_request_apps(session, request)
+    policy_path = mesh_policy_git_path(caller, callee)
+    comment = payload.comment.strip() or "Revoked through mesh-loop portal"
+
+    try:
+        GiteaClient(settings).delete_file(
+            path=policy_path,
+            message=f"phase-9: revoke access request {request.id}",
+        )
+    except GiteaClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    request.status = AccessRequestStatus.revoked
+    request.decision_comment = comment
+    session.commit()
+    session.refresh(request)
+    _refresh_mesh_policy_application(callee)
+    return request
+
+
+def _get_access_request(session: Session, request_id: int) -> AccessRequestModel:
+    request = session.get(AccessRequestModel, request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="access request not found")
+    return request
+
+
+def _get_request_apps(
+    session: Session,
+    request: AccessRequestModel,
+) -> tuple[AppModel, AppModel]:
+    caller = session.get(AppModel, request.caller_app_id)
+    callee = session.get(AppModel, request.callee_app_id)
+    if caller is None or callee is None:
+        raise HTTPException(status_code=404, detail="caller or callee app not found")
+    return caller, callee
+
+
+def _refresh_mesh_policy_application(callee: AppModel) -> None:
+    try:
+        client = InClusterKubernetesClient()
+        client.request_applicationset_refresh("mesh-loop-policies")
+        client.request_application_refresh(f"mesh-policy-{callee.cluster}-{callee.name}")
+    except KubernetesClientError:
+        pass

@@ -2,7 +2,12 @@ import pytest
 from pydantic import ValidationError
 
 from portal_api.schemas import AppCreate
-from portal_api.templates import app_git_path, render_app_manifest
+from portal_api.templates import (
+    app_git_path,
+    mesh_policy_git_path,
+    render_app_manifest,
+    render_authorization_policy,
+)
 
 
 def test_app_manifest_is_ambient_and_deterministic() -> None:
@@ -47,3 +52,41 @@ def test_image_tag_must_be_explicit_and_not_latest() -> None:
             port=80,
             replicas=1,
         )
+
+
+def test_authorization_policy_allows_caller_identity_on_port() -> None:
+    caller = AppCreate(
+        name="checkout",
+        owner="team-commerce",
+        namespace="checkout",
+        cluster="east",
+        image="mesh-loop/checkout:0.1.0",
+        port=8080,
+        replicas=1,
+    )
+    callee = AppCreate(
+        name="pricing",
+        owner="team-pricing",
+        namespace="pricing",
+        cluster="east",
+        image="mesh-loop/pricing:0.1.0",
+        port=8080,
+        replicas=1,
+    )
+
+    manifest = render_authorization_policy(
+        request_id=42,
+        caller=caller,
+        callee=callee,
+        port=8080,
+        path="/price",
+        decision_comment="approved for demo",
+    )
+
+    assert mesh_policy_git_path(caller, callee) == "mesh-policies/east/pricing/from-checkout.yaml"
+    assert "kind: AuthorizationPolicy" in manifest
+    assert "name: from-checkout" in manifest
+    assert "namespace: pricing" in manifest
+    assert 'mesh-loop.dev/requested-path: "/price"' in manifest
+    assert '"mesh.local/ns/checkout/sa/default"' in manifest
+    assert '- "8080"' in manifest
