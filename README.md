@@ -7,19 +7,19 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 9: the access-request flow. `make up`
+This repository is at Phase 10: failover and traffic-shift demos. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
 generates demo-only mesh CA material and remote cluster credentials, builds and
 loads local sample app, portal API, and portal web images, seeds a local
 `mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
 applies the root app-of-apps, deploys ambient platform slices plus east-west
 gateways to both workload clusters, deploys `checkout`, `pricing`, and
-`inventory` plus default-deny pricing policies through ApplicationSets, and
-runs the portal backend and frontend on `mgmt`.
+`inventory` plus default-deny pricing policies and Grafana dashboards through
+ApplicationSets, and runs the portal backend and frontend on `mgmt`.
 
 ## Prerequisites
 
-Phase 9 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
+Phase 10 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
 npm, GNU-compatible `make`, and network access the first time pinned images,
 manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
 packages, Node packages, and Playwright Chromium are pulled.
@@ -30,7 +30,7 @@ packages, Node packages, and Playwright Chromium are pulled.
 make help
 make doctor
 make up
-make acceptance-phase09
+make acceptance-phase10
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -51,6 +51,14 @@ The planned lifecycle is:
   talking points.
 - `make demo-zero-trust`: run the Phase 9 request, approve, deny, and revoke
   access-flow demo.
+- `make demo-call-trace`: run repeated `pricing` calls from a debug pod in the
+  `checkout` namespace and print the responding cluster/pod.
+- `make demo-failover`: approve east/west pricing grants through the portal,
+  scale east `pricing` to zero, and prove a checkout curl loop stays at or
+  above 99% success while responses come from west.
+- `make demo-shift-90-10`, `make demo-shift-50-50`, and
+  `make demo-shift-0-100`: commit the selected pricing `HTTPRoute` preset to
+  runtime Gitea and wait for Argo CD to reconcile it.
 - `make status`: print current cluster and MetalLB health.
 - `make pause`: stop Kind node containers while preserving state.
 - `make resume`: restart a paused Phase 1 environment.
@@ -114,6 +122,15 @@ mode.
 Phase 9 also seeds default-deny `AuthorizationPolicy` resources for `pricing`
 under `gitops/mesh-policies/<cluster>/pricing/`. Access is restored only when
 the portal commits a caller-specific grant into that same tree.
+
+Phase 10 uses that same tree for demo traffic-shift presets. The
+`demo-shift-*` targets commit `90-traffic-shift.yaml` under
+`mesh-policies/<cluster>/pricing/`, then the existing mesh-policy ApplicationSet
+reconciles the `HTTPRoute` and audit ConfigMap to the workload clusters.
+`demo-failover` uses runtime Git to scale east `pricing` to zero, then restores
+it to one replica in cleanup. The traffic source is a fresh debug pod in
+`east/checkout` so stale workload certificates do not affect the failover
+measurement.
 
 ## Portal Backend
 

@@ -39,6 +39,14 @@ and deletes those grants on revocation. The `mesh-loop-policies` ApplicationSet
 reconciles default-deny and caller-specific `AuthorizationPolicy` resources to
 the workload clusters.
 
+Phase 10 adds scripted cross-cluster failover and traffic-shift presets.
+`demo-failover` uses the portal API to approve checkout-to-pricing grants in
+both workload clusters, then commits east `pricing` to zero replicas in runtime
+Git and measures calls from a debug pod in east `checkout`. `demo-shift-*` writes preset `HTTPRoute`
+manifests into the same runtime Git policy tree and lets Argo CD reconcile the
+visible routing intent. Grafana dashboard ConfigMaps are GitOps-managed from
+each cluster's `platform/<cluster>/observability` path.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -57,6 +65,9 @@ flowchart LR
   PortalAPI -->|SQLite PVC| PortalDB[(portal.db)]
   PortalAPI -->|approved grants| PolicyTree[mesh-policies]
   PolicyTree -->|ApplicationSet| East
+  PolicyTree -->|ApplicationSet| West
+  DemoShift[demo-shift-*] -->|Gitea contents API| Gitea
+  DemoFailover[demo-failover] -->|scale east pricing to zero| East
 ```
 
 ## Phase 1 Topology
@@ -151,3 +162,16 @@ Generated grants currently enforce source identity
 (`mesh.local/ns/<namespace>/sa/default`) and port at ambient L4. The requested
 path is stored as a policy annotation for auditability; path-level enforcement
 requires a waypoint/L7 policy layer and is intentionally not faked.
+
+## Phase 10 Failover and Traffic Shifts
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Failover demo | `demos/failover.sh` | Creates east/west checkout-to-pricing grants via the portal API, runs calls from a fresh debug pod in `east/checkout`, commits east `pricing` to zero replicas in runtime Git, and requires at least 99% successful post-scale calls from west. |
+| Traffic-shift demo | `demos/traffic-shift.sh` | Commits `90-traffic-shift.yaml` into runtime Gitea under `mesh-policies/<cluster>/pricing/` and waits for the mesh-policy ApplicationSet to reconcile the preset. |
+| Dashboard GitOps | `gitops/platform/<cluster>/observability/phase10-dashboards.yaml` | Provides Grafana dashboards for cross-cluster traffic, zero-trust denials, and access grants. |
+
+The failover path is the Phase 10 hard acceptance signal. The traffic-shift
+targets install Gateway API `HTTPRoute` presets and an audit ConfigMap through
+GitOps; request-share visualization depends on the mesh telemetry available in
+the local ambient data plane.

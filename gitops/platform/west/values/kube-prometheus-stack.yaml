@@ -7,6 +7,12 @@ grafana:
   enabled: true
   defaultDashboardsEnabled: false
   adminPassword: mesh-loop-demo
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
   persistence:
     enabled: false
   resources:

@@ -5,10 +5,11 @@ LOG_DIR := .logs
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
-	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09
+	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
+	acceptance-phase10
 
 define not_implemented
-	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 9)."
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 10)."
 endef
 
 define run_logged
@@ -56,19 +57,19 @@ demo-zero-trust: ## Run the zero-trust access-flow demo.
 	$(call run_logged,bash demos/zero-trust.sh)
 
 demo-failover: ## Run the cross-cluster failover demo.
-	$(not_implemented)
+	$(call run_logged,bash demos/failover.sh)
 
 demo-shift-90-10: ## Apply 90/10 east/west traffic weights.
-	$(not_implemented)
+	$(call run_logged,bash demos/traffic-shift.sh 90 10)
 
 demo-shift-50-50: ## Apply 50/50 east/west traffic weights.
-	$(not_implemented)
+	$(call run_logged,bash demos/traffic-shift.sh 50 50)
 
 demo-shift-0-100: ## Apply 0/100 east/west traffic weights.
-	$(not_implemented)
+	$(call run_logged,bash demos/traffic-shift.sh 0 100)
 
 demo-call-trace: ## Show repeated /whoami results from checkout.
-	$(not_implemented)
+	$(call run_logged,bash demos/failover.sh trace)
 
 smoke: ## Run smoke tests.
 	$(not_implemented)
@@ -102,3 +103,6 @@ acceptance-phase08: ## Run Phase 8 acceptance checks.
 
 acceptance-phase09: ## Run Phase 9 acceptance checks.
 	@tests/acceptance/phase09.sh
+
+acceptance-phase10: ## Run Phase 10 acceptance checks.
+	@tests/acceptance/phase10.sh

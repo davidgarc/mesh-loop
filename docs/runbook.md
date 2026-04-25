@@ -135,3 +135,30 @@
 - If the demo script fails at the browser step, rerun
   `npm --prefix portal/web exec -- playwright install chromium` and inspect
   `portal/web/test-results/`.
+
+## Phase 10 Checks
+
+- `make acceptance-phase10` runs `make demo-failover`, verifies the Phase 10
+  Grafana dashboard ConfigMaps in both workload clusters, and applies all three
+  traffic-shift presets.
+- `make demo-failover` approves checkout-to-pricing access for both east and
+  west through the portal API, starts a fresh curl pod in `east/checkout`,
+  commits `east/pricing` replicas to zero in runtime Gitea, and requires the
+  failover call loop to stay at or above 99% success with west responses only.
+  Cleanup restores the runtime Git replica count to one.
+- `make demo-call-trace` runs the same setup without scaling east down and
+  prints repeated `/whoami` responses by cluster and pod.
+- `make demo-shift-90-10`, `make demo-shift-50-50`, and
+  `make demo-shift-0-100` commit `90-traffic-shift.yaml` to runtime Gitea under
+  `mesh-policies/<cluster>/pricing/`, refresh the relevant policy app, and wait
+  for the `pricing-traffic-shift` ConfigMap to reconcile in each cluster.
+- If failover returns certificate or HBONE errors after a long-lived pause,
+  rerun `make demo-failover`; the script restarts ztunnel, east-west gateways,
+  and pricing pods before measuring traffic so workload certificates are
+  refreshed.
+- If traffic-shift presets do not reconcile, inspect
+  `kubectl --context kind-mgmt -n argocd describe application mesh-policy-east-pricing`
+  and the equivalent west application.
+- If Grafana dashboards are absent, inspect `east-istio-podmonitors` and
+  `west-istio-podmonitors`; those GitOps apps sync the whole
+  `platform/<cluster>/observability` path, including dashboard ConfigMaps.

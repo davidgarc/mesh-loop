@@ -1,0 +1,145 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mesh-loop-phase10-dashboards
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    grafana_dashboard: "1"
+data:
+  cross-cluster-traffic.json: |
+    {
+      "uid": "mesh-loop-cross-cluster-traffic",
+      "title": "Mesh Loop / Cross-cluster Traffic",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "5s",
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "title": "Pricing request share by destination cluster",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum by (destination_cluster) (rate(istio_requests_total{destination_service_name=\"pricing\"}[1m]))",
+              "legendFormat": "{{destination_cluster}}"
+            }
+          ],
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Pricing TCP connections by destination cluster",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum by (destination_cluster) (rate(istio_tcp_connections_opened_total{destination_workload=\"pricing\"}[1m]))",
+              "legendFormat": "{{destination_cluster}}"
+            }
+          ],
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 12
+          }
+        }
+      ]
+    }
+  zero-trust-denials.json: |
+    {
+      "uid": "mesh-loop-zero-trust-denials",
+      "title": "Mesh Loop / Zero-trust Denials",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "5s",
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "title": "Denied pricing requests",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(istio_requests_total{destination_service_name=\"pricing\",response_code=\"403\"}[1m]))",
+              "legendFormat": "403s"
+            }
+          ],
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          }
+        }
+      ]
+    }
+  access-grants.json: |
+    {
+      "uid": "mesh-loop-access-grants",
+      "title": "Mesh Loop / Access Grants",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "type": "text",
+          "title": "Portal grant source",
+          "options": {
+            "mode": "markdown",
+            "content": "Approved grants are stored in the portal SQLite database and materialized as GitOps-managed AuthorizationPolicy files under gitops/mesh-policies/<cluster>/<app>/."
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Grant metric placeholder",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "vector(0)",
+              "legendFormat": "portal grants"
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 8
+          }
+        }
+      ]
+    }
