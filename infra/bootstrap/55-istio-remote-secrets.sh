@@ -66,7 +66,7 @@ write_remote_secret() {
   token_b64="$(kubectl --context "${context}" -n kube-system get secret argocd-manager-token -o jsonpath='{.data.token}')"
   ca_data="$(kubectl --context "${context}" -n kube-system get secret argocd-manager-token -o jsonpath='{.data.ca\.crt}')"
   token="$(printf '%s' "${token_b64}" | base64 --decode)"
-  server="https://$(cluster_control_plane_ip "${remote_cluster}"):6443"
+  server="https://$(cluster_api_server_ip "${remote_cluster}"):6443"
   kubeconfig="$(remote_kubeconfig "${remote_cluster}" "${ca_data}" "${server}" "${token}")"
 
   log "Writing Istio remote secret for ${remote_cluster} into ${local_cluster}"
@@ -132,6 +132,23 @@ YAML
 
 write_remote_secret east west
 write_remote_secret west east
+
+apply_remote_secret_manifests() {
+  local cluster="$1"
+  local context
+
+  context="$(kind_context "${cluster}")"
+  if ! kubectl --context "${context}" get namespace istio-system >/dev/null 2>&1; then
+    warn "istio-system is not present on ${context}; remote secrets will be applied by Argo CD"
+    return
+  fi
+
+  log "Applying generated remote secrets directly to ${context}"
+  kubectl --context "${context}" apply -f "$(remote_secret_dir "${cluster}")" >/dev/null
+}
+
+apply_remote_secret_manifests east
+apply_remote_secret_manifests west
 
 log "Re-seeding GitOps with Istio and Kiali remote secrets"
 "${ROOT_DIR}/infra/bootstrap/35-seed-gitops.sh"

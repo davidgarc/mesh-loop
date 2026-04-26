@@ -38,9 +38,14 @@ for source_cluster in east west; do
   done
 done
 
+for cluster in "${CLUSTERS[@]}"; do
+  ensure_kind_node_ip "${cluster}"
+  wait_for_cluster_ready "${cluster}"
+done
+
 for cluster in east west; do
   context="$(kind_context "${cluster}")"
-  server_ip="$(cluster_control_plane_ip "${cluster}")"
+  server_ip="$(cluster_api_server_ip "${cluster}")"
   server="https://${server_ip}:6443"
 
   log "Ensuring Argo CD manager service account on ${context}"

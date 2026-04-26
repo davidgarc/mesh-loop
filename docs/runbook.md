@@ -162,3 +162,29 @@
 - If Grafana dashboards are absent, inspect `east-istio-podmonitors` and
   `west-istio-podmonitors`; those GitOps apps sync the whole
   `platform/<cluster>/observability` path, including dashboard ConfigMaps.
+
+## Phase 11 Checks
+
+- `make acceptance-phase11` runs the lifecycle sequence from the PRD:
+  `make up`, `make demo`, `make reset-demo`, `make pause`, `sleep 60`,
+  `make resume`, and `make nuke`. It intentionally destroys the local demo
+  environment at the end.
+- `make demo` runs `doctor`, reconciles `make up`, starts managed
+  port-forwards, and prints Portal, Argo CD, Kiali, and Grafana URLs. PIDs and
+  logs are stored under `.demo/port-forwards/`.
+- `make demo` attempts a non-interactive `/etc/hosts` update for
+  `portal.mesh.local`, `argocd.mesh.local`, `kiali.mesh.local`, and
+  `grafana.mesh.local`. If sudo would prompt, it warns and leaves localhost
+  URLs working. Use `MESH_LOOP_SKIP_HOSTS=1 make demo` for localhost-only mode.
+- `make reset-demo` force-pushes the source-controlled `gitops/` baseline back
+  into runtime Gitea, removes the portal SQLite DB, restarts the API to reseed
+  sample rows, hard-refreshes Argo CD, and verifies only scene-zero apps and
+  default-deny pricing policies remain.
+- `make pause` stops demo port-forwards before stopping Kind containers.
+  `make resume` restarts containers, refreshes the root Argo CD app, and
+  restarts demo links when `.demo/enabled` exists.
+- `make down` stops demo port-forwards and removes demo host aliases when it
+  can do so non-interactively. `make nuke` also removes local `mesh-loop/*`
+  images and `.demo/`.
+- If a demo link is stale, run `infra/bootstrap/demo-links.sh stop` and then
+  `infra/bootstrap/demo-links.sh start`.

@@ -6,10 +6,10 @@ LOG_DIR := .logs
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
-	acceptance-phase10
+	acceptance-phase10 acceptance-phase11
 
 define not_implemented
-	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 10)."
+	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
 endef
 
 define run_logged
@@ -33,7 +33,7 @@ up: ## Create the local multi-cluster platform.
 	$(call run_logged,infra/bootstrap/00-kind.sh && infra/bootstrap/10-metallb.sh && infra/bootstrap/20-gitea.sh && infra/bootstrap/30-root-ca.sh && infra/bootstrap/35-seed-gitops.sh && infra/bootstrap/40-argocd.sh && infra/bootstrap/50-register-clusters.sh && infra/bootstrap/55-istio-remote-secrets.sh && infra/bootstrap/56-sample-images.sh && infra/bootstrap/57-portal-api.sh && infra/bootstrap/58-portal-web.sh && infra/bootstrap/60-root-app.sh)
 
 demo: ## Prepare and open the executive demo.
-	$(not_implemented)
+	$(call run_logged,infra/bootstrap/demo.sh)
 
 status: ## Print platform status.
 	$(call run_logged,infra/bootstrap/status.sh)
@@ -45,7 +45,7 @@ resume: ## Restart paused Kind node containers.
 	$(call run_logged,infra/bootstrap/resume.sh)
 
 reset-demo: ## Reset portal and GitOps demo state to scene zero.
-	$(not_implemented)
+	$(call run_logged,infra/bootstrap/reset-demo.sh)
 
 down: ## Destroy clusters and remove demo host/network artifacts.
 	$(call run_logged,infra/bootstrap/down.sh)
@@ -106,3 +106,6 @@ acceptance-phase09: ## Run Phase 9 acceptance checks.
 
 acceptance-phase10: ## Run Phase 10 acceptance checks.
 	@tests/acceptance/phase10.sh
+
+acceptance-phase11: ## Run Phase 11 acceptance checks.
+	@tests/acceptance/phase11.sh

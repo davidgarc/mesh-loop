@@ -182,15 +182,60 @@ start_kind_node_containers() {
 connect_container_to_network() {
   local container="$1"
   local network="$2"
+  local gw_priority
 
   if docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${container}" \
     | grep -Fxq "${network}"; then
-    log "${container} is already attached to ${network}"
+    gw_priority="$(
+      docker inspect -f "{{with index .NetworkSettings.Networks \"${network}\"}}{{.GwPriority}}{{end}}" \
+        "${container}"
+    )"
+    if [[ "${gw_priority}" == "-1000" ]]; then
+      log "${container} is already attached to ${network}"
+      return
+    fi
+
+    log "Reattaching ${container} to ${network} with non-default gateway priority"
+    docker network disconnect "${network}" "${container}"
+    docker network connect --gw-priority -1000 "${network}" "${container}"
     return
   fi
 
   log "Attaching ${container} to Docker network ${network}"
-  docker network connect "${network}" "${container}"
+  docker network connect --gw-priority -1000 "${network}" "${container}"
+}
+
+ensure_kind_node_ip() {
+  local cluster="$1"
+  local container
+  local network
+  local node_ip
+  local current_flags
+
+  network="$(cluster_network "${cluster}")"
+  while IFS= read -r container; do
+    node_ip="$(
+      docker inspect -f "{{with index .NetworkSettings.Networks \"${network}\"}}{{.IPAddress}}{{end}}" \
+        "${container}"
+    )"
+    [[ -n "${node_ip}" ]] || die "could not determine ${network} IP for ${container}"
+
+    current_flags="$(docker exec "${container}" cat /var/lib/kubelet/kubeadm-flags.env)"
+    if [[ "${current_flags}" == *"--node-ip=${node_ip}"* ]]; then
+      continue
+    fi
+
+    log "Setting ${container} kubelet node-ip to ${node_ip}"
+    docker exec "${container}" bash -c "
+      set -euo pipefail
+      if grep -q -- '--node-ip=' /var/lib/kubelet/kubeadm-flags.env; then
+        sed -i -E 's/--node-ip=[^ ]+/--node-ip=${node_ip}/' /var/lib/kubelet/kubeadm-flags.env
+      else
+        sed -i -E 's/\"$/ --node-ip=${node_ip}\"/' /var/lib/kubelet/kubeadm-flags.env
+      fi
+      systemctl restart kubelet
+    "
+  done < <(kind_node_containers "${cluster}")
 }
 
 cluster_control_plane_ip() {
@@ -202,13 +247,34 @@ cluster_control_plane_ip() {
     "${cluster}-control-plane"
 }
 
+cluster_api_server_ip() {
+  local cluster="$1"
+  local ip
+
+  ip="$(docker exec "${cluster}-control-plane" \
+    openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -ext subjectAltName \
+    | tr ',' '\n' \
+    | sed -n 's/.*IP Address:\(10\.[0-9.]*\).*/\1/p' \
+    | grep -Ev '^(10\.96\.0\.1|127\.0\.0\.1)$' \
+    | head -n 1)"
+
+  [[ -n "${ip}" ]] || die "could not determine API server certificate IP for ${cluster}"
+  printf '%s\n' "${ip}"
+}
+
 wait_for_cluster_ready() {
   local cluster="$1"
   local context
 
   context="$(kind_context "${cluster}")"
   log "Waiting for nodes in ${context} to be Ready"
-  kubectl --context "${context}" wait --for=condition=Ready nodes --all --timeout=180s
+  for _ in {1..90}; do
+    if kubectl --context "${context}" wait --for=condition=Ready nodes --all --timeout=10s; then
+      return 0
+    fi
+    sleep 2
+  done
+  die "nodes in ${context} did not become Ready"
 }
 
 gitea_base_url() {

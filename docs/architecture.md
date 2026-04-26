@@ -42,10 +42,17 @@ the workload clusters.
 Phase 10 adds scripted cross-cluster failover and traffic-shift presets.
 `demo-failover` uses the portal API to approve checkout-to-pricing grants in
 both workload clusters, then commits east `pricing` to zero replicas in runtime
-Git and measures calls from a debug pod in east `checkout`. `demo-shift-*` writes preset `HTTPRoute`
-manifests into the same runtime Git policy tree and lets Argo CD reconcile the
-visible routing intent. Grafana dashboard ConfigMaps are GitOps-managed from
-each cluster's `platform/<cluster>/observability` path.
+Git and measures calls from a debug pod in east `checkout`. `demo-shift-*`
+writes preset `HTTPRoute` manifests into the same runtime Git policy tree and
+lets Argo CD reconcile the visible routing intent. Grafana dashboard ConfigMaps
+are GitOps-managed from each cluster's `platform/<cluster>/observability` path.
+
+Phase 11 adds the executive lifecycle wrapper. `make demo` starts managed
+port-forwards for Portal, Argo CD, Kiali, and Grafana and records them under
+`.demo/`; `make reset-demo` force-pushes the local GitOps baseline back into
+runtime Gitea and recreates the portal database; `pause`/`resume` preserve
+state and restore demo links; `down`/`nuke` remove host, container, network,
+image, and `.demo` artifacts.
 
 ```mermaid
 flowchart LR
@@ -67,7 +74,10 @@ flowchart LR
   PolicyTree -->|ApplicationSet| East
   PolicyTree -->|ApplicationSet| West
   DemoShift[demo-shift-*] -->|Gitea contents API| Gitea
-  DemoFailover[demo-failover] -->|scale east pricing to zero| East
+  DemoFailover[demo-failover] -->|GitOps scale east pricing to zero| Gitea
+  DemoLinks[make demo links] --> PortalWeb
+  DemoLinks --> ArgoCD
+  DemoLinks --> East
 ```
 
 ## Phase 1 Topology
@@ -175,3 +185,12 @@ The failover path is the Phase 10 hard acceptance signal. The traffic-shift
 targets install Gateway API `HTTPRoute` presets and an audit ConfigMap through
 GitOps; request-share visualization depends on the mesh telemetry available in
 the local ambient data plane.
+
+## Phase 11 Executive Lifecycle
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Demo link manager | `infra/bootstrap/demo-links.sh` | Starts/stops local port-forwards for Portal, Argo CD, Kiali, and Grafana and manages demo host aliases when possible. |
+| Demo wrapper | `infra/bootstrap/demo.sh` | Runs `doctor`, reconciles `make up`, starts demo links, and prints the current walkthrough URLs. |
+| Reset script | `infra/bootstrap/reset-demo.sh` | Re-seeds runtime Gitea from local `gitops/`, clears/reseeds the portal DB, refreshes Argo CD, and verifies scene-zero apps/policies. |
+| Lifecycle cleanup | `pause`, `resume`, `down`, `nuke` | Stops/restores port-forwards around sleep cycles and removes demo host/image/network artifacts on teardown. |

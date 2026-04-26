@@ -8,6 +8,10 @@ source "${ROOT_DIR}/infra/lib/common.sh"
 require_phase1_cmds
 ensure_docker_running
 
+"${ROOT_DIR}/infra/bootstrap/demo-links.sh" stop
+"${ROOT_DIR}/infra/bootstrap/demo-links.sh" hosts-remove
+rm -f "${ROOT_DIR}/.demo/enabled"
+
 for cluster in west east mgmt; do
   if kind_cluster_exists "${cluster}"; then
     log "Deleting Kind cluster ${cluster}"

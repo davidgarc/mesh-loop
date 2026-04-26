@@ -41,6 +41,16 @@ else
   log "Argo CD server local HTTP setting already configured"
 fi
 
+log "Tuning Argo CD repo-server probes for local Docker resume latency"
+kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" patch deployment argocd-repo-server \
+  --type json \
+  -p '[
+    {"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/timeoutSeconds","value":15},
+    {"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/failureThreshold","value":6},
+    {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/timeoutSeconds","value":5},
+    {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/failureThreshold","value":6}
+  ]' >/dev/null
+
 log "Waiting for Argo CD controllers and API to become available"
 kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" wait \
   --for=condition=Available \

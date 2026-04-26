@@ -25,3 +25,11 @@ for image in "${images[@]}"; do
     log "Local image ${image} is already absent"
   fi
 done
+
+while IFS= read -r volume; do
+  [[ -z "${volume}" ]] && continue
+  log "Removing Docker volume ${volume}"
+  docker volume rm "${volume}" >/dev/null || true
+done < <(docker volume ls --format '{{.Name}}' | grep -E '^mesh-loop' || true)
+
+rm -rf "${ROOT_DIR}/.demo"

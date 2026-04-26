@@ -41,5 +41,25 @@ for cluster in "${CLUSTERS[@]}"; do
     else
       printf 'argocd: not installed\n'
     fi
+
+    if kubectl --context "${context}" -n portal get deployment portal-api >/dev/null 2>&1; then
+      printf '\nportal db counts:\n'
+      kubectl --context "${context}" -n portal exec deployment/portal-api -- \
+        python -c 'import sqlite3; db="/data/portal.db"; c=sqlite3.connect(db); print("apps:", c.execute("select count(*) from apps").fetchone()[0]); print("access_requests:", c.execute("select count(*) from access_requests").fetchone()[0])' \
+        2>/dev/null || printf 'portal db: unavailable\n'
+    fi
   fi
 done
+
+if [[ -d "${ROOT_DIR}/.demo/port-forwards" ]]; then
+  printf '\n[demo links]\n'
+  find "${ROOT_DIR}/.demo/port-forwards" -maxdepth 1 -name '*.pid' -print 2>/dev/null | sort | while read -r pid_file; do
+    name="$(basename "${pid_file}" .pid)"
+    pid="$(cat "${pid_file}")"
+    if kill -0 "${pid}" >/dev/null 2>&1; then
+      printf '%s: running pid=%s\n' "${name}" "${pid}"
+    else
+      printf '%s: stopped pid=%s\n' "${name}" "${pid}"
+    fi
+  done
+fi

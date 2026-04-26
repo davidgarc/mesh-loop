@@ -7,7 +7,7 @@ access.
 
 ## Current Phase
 
-This repository is at Phase 10: failover and traffic-shift demos. `make up`
+This repository is at Phase 11: executive demo polish. `make up`
 creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
 generates demo-only mesh CA material and remote cluster credentials, builds and
 loads local sample app, portal API, and portal web images, seeds a local
@@ -15,11 +15,13 @@ loads local sample app, portal API, and portal web images, seeds a local
 applies the root app-of-apps, deploys ambient platform slices plus east-west
 gateways to both workload clusters, deploys `checkout`, `pricing`, and
 `inventory` plus default-deny pricing policies and Grafana dashboards through
-ApplicationSets, and runs the portal backend and frontend on `mgmt`.
+ApplicationSets, and runs the portal backend and frontend on `mgmt`. Phase 11
+adds reset/replay, managed demo port-forwards, host alias cleanup, and stronger
+pause/resume/nuke lifecycle behavior.
 
 ## Prerequisites
 
-Phase 10 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
+Phase 11 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
 npm, GNU-compatible `make`, and network access the first time pinned images,
 manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
 packages, Node packages, and Playwright Chromium are pulled.
@@ -30,7 +32,8 @@ packages, Node packages, and Playwright Chromium are pulled.
 make help
 make doctor
 make up
-make acceptance-phase10
+make demo
+make acceptance-phase11
 ```
 
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
@@ -47,8 +50,9 @@ The planned lifecycle is:
   build/load the portal API and web images, seed the portal Gitea token Secret,
   apply the root app, and deploy ambient platforms plus sample apps and mesh
   policies to `east` and `west`.
-- `make demo`: prepare the executive demo, local hostnames, browser tabs, and
-  talking points.
+- `make demo`: run pre-flight checks, reconcile `make up`, add demo host
+  aliases when possible, start managed port-forwards, and print the exact URLs
+  and demo-script pointer.
 - `make demo-zero-trust`: run the Phase 9 request, approve, deny, and revoke
   access-flow demo.
 - `make demo-call-trace`: run repeated `pricing` calls from a debug pod in the
@@ -60,11 +64,17 @@ The planned lifecycle is:
   `make demo-shift-0-100`: commit the selected pricing `HTTPRoute` preset to
   runtime Gitea and wait for Argo CD to reconcile it.
 - `make status`: print current cluster and MetalLB health.
-- `make pause`: stop Kind node containers while preserving state.
-- `make resume`: restart a paused Phase 1 environment.
-- `make reset-demo`: reset portal and GitOps state to scene zero.
-- `make down`: remove Kind clusters and Docker networks.
-- `make nuke`: run `down` and remove local `mesh-loop/*` demo images.
+- `make pause`: stop managed demo port-forwards and Kind node containers while
+  preserving cluster, Gitea, Argo CD, and portal state.
+- `make resume`: restart paused Kind node containers, refresh the root app, and
+  restart demo port-forwards if `make demo` had enabled them.
+- `make reset-demo`: force-push the source-controlled GitOps baseline back into
+  runtime Gitea, clear/reseed the portal SQLite DB, and wait for scene-zero
+  sample apps and default-deny policies.
+- `make down`: stop demo port-forwards, remove demo host aliases when possible,
+  and remove Kind clusters and Docker networks.
+- `make nuke`: run `down`, remove local `mesh-loop/*` demo images, remove
+  mesh-loop Docker volumes if any exist, and clear `.demo/`.
 
 ## Repository Layout
 
@@ -166,6 +176,20 @@ kubectl --context kind-mgmt -n portal port-forward svc/portal-web 23000:80
 
 The web container serves static assets with Nginx and proxies `/api/*` to the
 portal API service in the `portal` namespace.
+
+## Executive Demo Links
+
+`make demo` starts managed port-forwards and records their PIDs under
+`.demo/port-forwards/`:
+
+- Portal: `http://portal.mesh.local:23000/` or `http://127.0.0.1:23000/`
+- Argo CD: `http://argocd.mesh.local:23080/` or `http://127.0.0.1:23080/`
+- Kiali: `http://kiali.mesh.local:20001/kiali/` or `http://127.0.0.1:20001/kiali/`
+- Grafana: `http://grafana.mesh.local:23001/` or `http://127.0.0.1:23001/`
+
+If `/etc/hosts` cannot be updated without an interactive sudo prompt, the
+script leaves the host file unchanged and the localhost URLs remain valid. Set
+`MESH_LOOP_SKIP_HOSTS=1` to force localhost-only behavior.
 
 ## Phase Roadmap
 
