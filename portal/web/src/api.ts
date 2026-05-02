@@ -27,10 +27,40 @@ async function request<T>(
 
   if (!response.ok) {
     const body = await response.text();
-    throw new Error(body || `request failed: ${response.status}`);
+    throw new Error(extractErrorMessage(body, response.status));
   }
 
   return (await response.json()) as T;
+}
+
+function extractErrorMessage(body: string, status: number): string {
+  if (!body) {
+    return `request failed: ${status}`;
+  }
+
+  try {
+    const payload = JSON.parse(body) as { detail?: unknown };
+    if (typeof payload.detail === "string") {
+      return payload.detail;
+    }
+    if (Array.isArray(payload.detail)) {
+      return payload.detail
+        .map((item) => {
+          if (typeof item === "string") {
+            return item;
+          }
+          if (typeof item === "object" && item !== null && "msg" in item) {
+            return String(item.msg);
+          }
+          return JSON.stringify(item);
+        })
+        .join("; ");
+    }
+  } catch {
+    return body;
+  }
+
+  return body;
 }
 
 export function listApps(persona: string): Promise<PortalApp[]> {

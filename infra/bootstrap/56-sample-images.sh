@@ -37,11 +37,10 @@ for app in checkout pricing inventory; do
   build_sample_app "${app}"
 done
 
-load_sample_app checkout east
-
 for cluster in east west; do
-  load_sample_app pricing "${cluster}"
-  load_sample_app inventory "${cluster}"
+  for app in checkout pricing inventory; do
+    load_sample_app "${app}" "${cluster}"
+  done
 done
 
 log "Sample app images are built and loaded"

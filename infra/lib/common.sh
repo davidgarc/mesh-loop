@@ -338,3 +338,9 @@ gitea_api() {
       "${base_url}${path}"
   fi
 }
+
+argocd_admin_password() {
+  kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get secret argocd-initial-admin-secret \
+    -o jsonpath='{.data.password}' \
+    | base64 --decode
+}

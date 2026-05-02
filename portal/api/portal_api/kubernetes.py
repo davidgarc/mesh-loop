@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -55,7 +56,11 @@ class InClusterKubernetesClient:
         sync_status = status.get("sync", {}).get("status", "Unknown")
         health_status = status.get("health", {}).get("status", "Unknown")
         running = sync_status == "Synced" and health_status == "Healthy"
-        message = "Application is synced and healthy" if running else "Waiting for Argo CD sync"
+        message = (
+            "Application is synced and healthy"
+            if running
+            else self._status_message(status, sync_status, health_status)
+        )
         return ArgoApplicationStatus(
             sync_status=sync_status,
             health_status=health_status,
@@ -88,6 +93,40 @@ class InClusterKubernetesClient:
             raise KubernetesClientError(
                 f"Kubernetes API request failed: status={response.status_code} body={response.text}"
             )
+
+    @staticmethod
+    def _status_message(status: dict[str, Any], sync_status: str, health_status: str) -> str:
+        condition_messages = []
+        for condition in status.get("conditions", [])[:2]:
+            condition_type = condition.get("type", "Condition")
+            message = condition.get("message")
+            if message:
+                condition_messages.append(f"{condition_type}: {message}")
+
+        if condition_messages:
+            return " | ".join(condition_messages)
+
+        resource_messages = []
+        for resource in status.get("resources", []):
+            health = resource.get("health", {})
+            resource_health = health.get("status")
+            resource_status = resource.get("status")
+            if resource_health in {None, "Healthy"} and resource_status in {None, "Synced"}:
+                continue
+
+            namespace = resource.get("namespace")
+            name = resource.get("name", "unknown")
+            kind = resource.get("kind", "Resource")
+            identity = f"{kind}/{name}" if namespace is None else f"{kind}/{namespace}/{name}"
+            detail = health.get("message") or resource_health or resource_status or "not ready"
+            resource_messages.append(f"{identity}: {detail}")
+            if len(resource_messages) == 3:
+                break
+
+        if resource_messages:
+            return " | ".join(resource_messages)
+
+        return f"Waiting for Argo CD sync; sync={sync_status} health={health_status}"
 
     def request_application_refresh(self, name: str) -> None:
         response = httpx.patch(

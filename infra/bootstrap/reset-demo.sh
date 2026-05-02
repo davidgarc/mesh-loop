@@ -68,6 +68,9 @@ wait_for_scene_zero() {
     app-east-pricing
     app-west-inventory
     app-west-pricing
+    east-traffic-gen
+    ingress-nginx
+    ingress-routes
     mesh-policy-east-pricing
     mesh-policy-west-pricing
     portal-api

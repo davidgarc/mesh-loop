@@ -6,7 +6,6 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${ROOT_DIR}/infra/lib/common.sh"
 
 DEMO_DIR="${ROOT_DIR}/.demo"
-PF_DIR="${DEMO_DIR}/port-forwards"
 HOSTS_BEGIN="# mesh-loop demo hosts begin"
 HOSTS_END="# mesh-loop demo hosts end"
 HOSTS_LINE="127.0.0.1 portal.mesh.local argocd.mesh.local kiali.mesh.local grafana.mesh.local"
@@ -14,18 +13,6 @@ HOSTS_LINE="127.0.0.1 portal.mesh.local argocd.mesh.local kiali.mesh.local grafa
 usage() {
   printf 'usage: %s start|stop|hosts-add|hosts-remove\n' "$0" >&2
   exit 2
-}
-
-wait_for_http() {
-  local url="$1"
-
-  for _ in {1..60}; do
-    if curl -fsSL "${url}" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
 }
 
 remove_hosts_content() {
@@ -60,6 +47,11 @@ hosts_add() {
     return 0
   fi
 
+  if grep -Fxq "${HOSTS_LINE}" /etc/hosts 2>/dev/null; then
+    log "Demo hostnames already present in /etc/hosts"
+    return 0
+  fi
+
   tmp_file="$(mktemp -t mesh-loop-hosts.XXXXXX)"
   {
     remove_hosts_content
@@ -69,7 +61,7 @@ hosts_add() {
   if write_hosts_content "${tmp_file}"; then
     log "Configured demo hostnames in /etc/hosts"
   else
-    warn "Could not update /etc/hosts non-interactively; use localhost URLs printed by make demo"
+    warn "Could not update /etc/hosts non-interactively. Run \`sudo make demo-hosts\` once, or set MESH_LOOP_SKIP_HOSTS=1 and use http://127.0.0.1/ + Host headers."
   fi
   rm -f "${tmp_file}"
 }
@@ -78,6 +70,10 @@ hosts_remove() {
   local tmp_file
 
   if [[ "${MESH_LOOP_SKIP_HOSTS:-0}" == "1" ]]; then
+    return 0
+  fi
+
+  if ! grep -Fq "${HOSTS_BEGIN}" /etc/hosts 2>/dev/null; then
     return 0
   fi
 
@@ -92,97 +88,79 @@ hosts_remove() {
   rm -f "${tmp_file}"
 }
 
-stop_one_port_forward() {
-  local name="$1"
-  local pid_file="${PF_DIR}/${name}.pid"
-  local pid
+wait_for_ingress() {
+  local hostname="$1"
+  local path="${2:-/}"
 
-  if [[ ! -f "${pid_file}" ]]; then
-    return 0
-  fi
-
-  pid="$(cat "${pid_file}")"
-  if [[ -n "${pid}" ]] && kill -0 "${pid}" >/dev/null 2>&1; then
-    log "Stopping ${name} port-forward (${pid})"
-    kill "${pid}" >/dev/null 2>&1 || true
-    wait "${pid}" 2>/dev/null || true
-  fi
-  rm -f "${pid_file}"
-}
-
-stop_port_forwards() {
-  mkdir -p "${PF_DIR}"
-  stop_one_port_forward portal
-  stop_one_port_forward argocd
-  stop_one_port_forward kiali
-  stop_one_port_forward grafana
-}
-
-start_port_forward() {
-  local name="$1"
-  local context="$2"
-  local namespace="$3"
-  local service="$4"
-  local local_port="$5"
-  local remote_port="$6"
-  local wait_url="$7"
-  local log_file="${PF_DIR}/${name}.log"
-  local pid_file="${PF_DIR}/${name}.pid"
-  local attempt
-
-  for attempt in {1..5}; do
-    stop_one_port_forward "${name}"
-    log "Starting ${name} port-forward on 127.0.0.1:${local_port} (attempt ${attempt})"
-    kubectl --context "${context}" -n "${namespace}" port-forward \
-      "svc/${service}" "${local_port}:${remote_port}" >"${log_file}" 2>&1 &
-    printf '%s\n' "$!" >"${pid_file}"
-
-    if wait_for_http "${wait_url}"; then
-      log "${name} is reachable at ${wait_url}"
+  for _ in {1..60}; do
+    local code
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 -H "Host: ${hostname}" "http://127.0.0.1${path}" 2>/dev/null || true)"
+    if [[ "${code}" == "200" || "${code}" == "302" ]]; then
       return 0
     fi
-
-    cat "${log_file}" >&2 || true
-    sleep 5
+    sleep 2
   done
-
-  stop_one_port_forward "${name}"
   return 1
 }
 
-wait_for_deployment() {
-  local context="$1"
-  local namespace="$2"
-  local deployment="$3"
-
-  kubectl --context "${context}" -n "${namespace}" rollout status \
-    "deployment/${deployment}" --timeout=180s >/dev/null
+wait_for_kiali_endpoints() {
+  for _ in {1..60}; do
+    local count
+    count="$(kubectl --context kind-mgmt -n ingress-bridges get endpoints kiali-east \
+      -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null | wc -w | tr -d ' ' || true)"
+    if [[ "${count}" -gt 0 ]]; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
 }
 
-start_port_forwards() {
+start_links() {
   require_cmd kubectl
   require_cmd curl
-  mkdir -p "${PF_DIR}"
+  mkdir -p "${DEMO_DIR}"
 
-  wait_for_deployment kind-mgmt portal portal-web
-  wait_for_deployment kind-mgmt "${ARGOCD_NAMESPACE}" argocd-server
-  wait_for_deployment kind-east istio-system kiali
-  wait_for_deployment kind-east observability kube-prometheus-stack-grafana
+  log "Waiting for cross-cluster bridge endpoints"
+  if wait_for_kiali_endpoints; then
+    log "kiali bridge endpoint is populated"
+  else
+    warn "kiali bridge endpoint never populated; kiali tab may 503 briefly"
+  fi
 
-  start_port_forward portal kind-mgmt portal portal-web 23000 80 "http://127.0.0.1:23000/"
-  start_port_forward argocd kind-mgmt "${ARGOCD_NAMESPACE}" argocd-server 23080 80 "http://127.0.0.1:23080/"
-  start_port_forward kiali kind-east istio-system kiali 20001 20001 "http://127.0.0.1:20001/kiali/"
-  start_port_forward grafana kind-east observability kube-prometheus-stack-grafana 23001 80 "http://127.0.0.1:23001/login"
+  log "Waiting for ingress-nginx to serve the demo hostnames"
+  local failures=0
+  for entry in "portal.mesh.local /" "argocd.mesh.local /" "kiali.mesh.local /kiali/" "grafana.mesh.local /login"; do
+    local hostname path
+    hostname="${entry%% *}"
+    path="${entry#* }"
+    if wait_for_ingress "${hostname}" "${path}"; then
+      log "${hostname}${path} is reachable through ingress"
+    else
+      warn "${hostname}${path} did not become reachable through http://127.0.0.1${path}"
+      failures=$((failures + 1))
+    fi
+  done
+
+  hosts_add
   printf '%s\n' "enabled" >"${DEMO_DIR}/enabled"
+
+  if [[ "${failures}" -gt 0 ]]; then
+    die "${failures}/4 demo URLs are not yet reachable. Re-run \`make demo\` or inspect \`make status\`."
+  fi
+}
+
+stop_links() {
+  hosts_remove
+  rm -f "${DEMO_DIR}/enabled"
 }
 
 case "${1:-}" in
   start)
-    hosts_add
-    start_port_forwards
+    start_links
     ;;
   stop)
-    stop_port_forwards
+    stop_links
     ;;
   hosts-add)
     hosts_add

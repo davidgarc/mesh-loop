@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 LOG_DIR := .logs
 
-.PHONY: help doctor up demo status pause resume reset-demo down nuke \
+.PHONY: help doctor up demo demo-hosts creds status pause resume reset-demo down nuke \
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
@@ -15,9 +15,18 @@ endef
 define run_logged
 	@mkdir -p "$(LOG_DIR)"
 	@log="$(LOG_DIR)/$@-$$(date +%Y%m%d-%H%M%S).log"; \
-	printf 'Writing log to %s\n' "$$log"; \
-	{ $(1); } 2>&1 | tee "$$log"; \
-	status=$${PIPESTATUS[0]}; \
+	printf 'Writing detailed log to %s\n' "$$log"; \
+	if [[ "$${MESH_LOOP_VERBOSE:-0}" == "1" ]]; then \
+	  { $(1); } 2>&1 | tee "$$log"; \
+	  status=$${PIPESTATUS[0]}; \
+	else \
+	  set -o pipefail; \
+	  { $(1); } 2>&1 \
+	    | tee "$$log" \
+	    | grep --line-buffered -E '^\[mesh-loop\]|^(error|Error|ERROR|FAIL|fatal)|exit status' \
+	    || true; \
+	  status=$${PIPESTATUS[0]}; \
+	fi; \
 	exit "$$status"
 endef
 
@@ -34,9 +43,17 @@ up: ## Create the local multi-cluster platform.
 
 demo: ## Prepare and open the executive demo.
 	$(call run_logged,infra/bootstrap/demo.sh)
+	@infra/bootstrap/creds.sh
+	@printf '%s\n' '' 'Tip: run `make creds` any time during the demo to re-print URLs and the Argo CD admin password.' 'Run `make status` for a one-screen platform health check.' '' 'If /etc/hosts could not be updated, set the Host header on http://127.0.0.1/ (e.g. `curl -H "Host: portal.mesh.local" http://127.0.0.1/`).'
 
-status: ## Print platform status.
-	$(call run_logged,infra/bootstrap/status.sh)
+demo-hosts: ## Add the four demo hostnames to /etc/hosts (sudo). One-time per machine.
+	$(call run_logged,infra/bootstrap/demo-links.sh hosts-add)
+
+creds: ## Re-print demo URLs and credentials (safe to run any time during a demo).
+	@infra/bootstrap/creds.sh
+
+status: ## Print platform status (one screen, two seconds).
+	@infra/bootstrap/status.sh
 
 pause: ## Stop Kind node containers while preserving state.
 	$(call run_logged,infra/bootstrap/pause.sh)

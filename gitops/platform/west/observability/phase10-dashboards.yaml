@@ -12,36 +12,17 @@ data:
       "uid": "mesh-loop-cross-cluster-traffic",
       "title": "Mesh Loop / Cross-cluster Traffic",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "5s",
       "time": {
-        "from": "now-15m",
+        "from": "now-5m",
         "to": "now"
       },
       "panels": [
         {
-          "type": "timeseries",
-          "title": "Pricing request share by destination cluster",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "targets": [
-            {
-              "expr": "sum by (destination_cluster) (rate(istio_requests_total{destination_service_name=\"pricing\"}[1m]))",
-              "legendFormat": "{{destination_cluster}}"
-            }
-          ],
-          "gridPos": {
-            "h": 12,
-            "w": 24,
-            "x": 0,
-            "y": 0
-          }
-        },
-        {
-          "type": "timeseries",
-          "title": "Pricing TCP connections by destination cluster",
+          "type": "stat",
+          "title": "Pricing connections / sec by destination cluster",
+          "description": "Rate of TCP connections opened against the pricing workload, grouped by which cluster served them. Shows the locality decision the ambient mesh made for the caller.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -52,11 +33,122 @@ data:
               "legendFormat": "{{destination_cluster}}"
             }
           ],
+          "options": {
+            "reduceOptions": {
+              "calcs": ["lastNotNull"],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "orientation": "horizontal"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "cps",
+              "decimals": 2,
+              "color": {
+                "mode": "palette-classic"
+              }
+            }
+          },
           "gridPos": {
-            "h": 12,
+            "h": 6,
             "w": 24,
             "x": 0,
-            "y": 12
+            "y": 0
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Pricing TCP connections / sec — east vs west over time",
+          "description": "When east pricing is scaled to zero (Scene 5 demo-failover), the east series drops to 0 and west takes over within seconds.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum by (destination_cluster) (rate(istio_tcp_connections_opened_total{destination_workload=\"pricing\"}[1m]))",
+              "legendFormat": "{{destination_cluster}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "cps",
+              "decimals": 2,
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 25,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": ["lastNotNull", "mean"]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 6
+          }
+        },
+        {
+          "type": "timeseries",
+          "title": "Cross-cluster bytes via the east-west gateway",
+          "description": "Total bytes flowing through the east-west gateway between clusters. Confirms cross-cluster traffic is happening and shows how it changes when failover or weight shifts kick in.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum by (source_cluster, destination_cluster) (rate(istio_tcp_received_bytes_total{}[1m]))",
+              "legendFormat": "{{source_cluster}} -> {{destination_cluster}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "decimals": 2,
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 15,
+                "showPoints": "never"
+              }
+            }
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": ["lastNotNull"]
+            }
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 15
           }
         }
       ]

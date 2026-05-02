@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portal
+  namespace: portal
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: portal.mesh.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: portal-web
+                port:
+                  number: 80

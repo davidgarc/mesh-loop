@@ -26,6 +26,12 @@
 - Applied regenerated remote-secret manifests directly during resume when the
   mesh namespaces already exist, preventing Kiali from restarting against stale
   remote API endpoints while Argo CD catches up.
+- Printed the local Argo CD `admin` password from `make demo` and documented
+  the fallback `kubectl` command.
+- Loaded all sample workload images into both workload clusters so
+  portal-onboarded demo apps can target either `east` or `west`.
+- Improved portal onboarding diagnostics by parsing FastAPI error payloads in
+  the UI and surfacing Argo CD condition/resource messages in the sync panel.
 - Rewrote `docs/demo-script.md` to match the Phase 11 walkthrough and added
   `tests/acceptance/phase11.sh`.
 

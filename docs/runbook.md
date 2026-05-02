@@ -25,8 +25,9 @@
 - `make acceptance-phase04` verifies the `east` platform apps, Istio ambient
   pods, Kiali reachability, and ztunnel mutual TLS metrics for a test namespace.
 - Istio runs in `istio-system` on `kind-east`.
-- Kiali is reachable through `kubectl --context kind-east -n istio-system
-  port-forward svc/kiali 20001:20001`.
+- Kiali is reachable through the mgmt ingress at `http://kiali.mesh.local/kiali/`.
+  For raw access in this phase before the ingress is up, use
+  `kubectl --context kind-east -n istio-system port-forward svc/kiali 20001:20001`.
 
 ## Phase 5 Checks
 
@@ -106,8 +107,10 @@
   proxy, browser onboarding flow, Argo CD app health, and running workload.
 - The portal frontend runs in `portal` on `kind-mgmt`; inspect it with
   `kubectl --context kind-mgmt -n portal get deploy,svc,pods`.
-- Port-forward the UI with `kubectl --context kind-mgmt -n portal port-forward
-  svc/portal-web 23000:80`, then open `http://127.0.0.1:23000`.
+- The UI is published through the mgmt ingress at `http://portal.mesh.local/`.
+  As a fallback when the ingress is unavailable, port-forward directly with
+  `kubectl --context kind-mgmt -n portal port-forward svc/portal-web 8080:80`
+  and open `http://127.0.0.1:8080`.
 - If the UI cannot show sync status, inspect the backend RBAC in `argocd`:
   `kubectl --context kind-mgmt -n argocd get role,rolebinding
   portal-api-argocd-reader`.
@@ -169,22 +172,32 @@
   `make up`, `make demo`, `make reset-demo`, `make pause`, `sleep 60`,
   `make resume`, and `make nuke`. It intentionally destroys the local demo
   environment at the end.
-- `make demo` runs `doctor`, reconciles `make up`, starts managed
-  port-forwards, and prints Portal, Argo CD, Kiali, and Grafana URLs. PIDs and
-  logs are stored under `.demo/port-forwards/`.
+- `make demo` runs `doctor`, reconciles `make up`, blocks until the four demo
+  URLs return 200/302 through the mgmt ingress, manages `/etc/hosts` aliases
+  when possible, and prints URLs + credentials.
+- The four URLs are published by an ingress-nginx DaemonSet on
+  `mgmt-control-plane` (host port 80). There is no `kubectl port-forward` in
+  the demo path. See `docs/decisions/0006-ingress-published-demo-urls.md`.
 - `make demo` attempts a non-interactive `/etc/hosts` update for
   `portal.mesh.local`, `argocd.mesh.local`, `kiali.mesh.local`, and
-  `grafana.mesh.local`. If sudo would prompt, it warns and leaves localhost
-  URLs working. Use `MESH_LOOP_SKIP_HOSTS=1 make demo` for localhost-only mode.
+  `grafana.mesh.local`. If sudo would prompt, it warns and you can use
+  `sudo make demo-hosts` once per machine. `MESH_LOOP_SKIP_HOSTS=1` falls
+  back to using Host headers on `http://127.0.0.1/`.
+- `make creds` re-prints URLs (including Kiali graph and Grafana dashboard
+  deep links) and the Argo CD admin password. Safe to run any time.
+- `make status` is a one-screen health summary: Argo CD sync/health counts,
+  ambient namespace count and east-west gateway state per cluster, portal DB
+  row counts, demo URL reachability, and traffic-gen request rate. `VERBOSE=1`
+  prints the full kubectl-get dump.
 - `make reset-demo` force-pushes the source-controlled `gitops/` baseline back
   into runtime Gitea, removes the portal SQLite DB, restarts the API to reseed
-  sample rows, hard-refreshes Argo CD, and verifies only scene-zero apps and
-  default-deny pricing policies remain.
-- `make pause` stops demo port-forwards before stopping Kind containers.
-  `make resume` restarts containers, refreshes the root Argo CD app, and
-  restarts demo links when `.demo/enabled` exists.
-- `make down` stops demo port-forwards and removes demo host aliases when it
-  can do so non-interactively. `make nuke` also removes local `mesh-loop/*`
-  images and `.demo/`.
-- If a demo link is stale, run `infra/bootstrap/demo-links.sh stop` and then
-  `infra/bootstrap/demo-links.sh start`.
+  sample rows, hard-refreshes Argo CD, and verifies that scene-zero apps,
+  default-deny pricing policies, traffic-gen, and the ingress stack are all
+  reconciled.
+- `make pause` stops Kind containers. `make resume` restarts them, refreshes
+  the root Argo CD app, and re-publishes demo links when `.demo/enabled`
+  exists.
+- `make down` removes demo host aliases when it can do so non-interactively.
+  `make nuke` also removes local `mesh-loop/*` images and `.demo/`.
+- If a demo URL is unhealthy, run `make status` to see which one. To force a
+  re-publish: `infra/bootstrap/demo-links.sh stop && infra/bootstrap/demo-links.sh start`.

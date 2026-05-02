@@ -21,6 +21,14 @@ grafana:
       memory: 96Mi
     limits:
       memory: 256Mi
+  service:
+    type: LoadBalancer
+    annotations:
+      metallb.universe.tf/loadBalancerIPs: 10.202.255.211
+  grafana.ini:
+    server:
+      root_url: http://grafana.mesh.local/
+      serve_from_sub_path: false
 
 defaultRules:
   create: false

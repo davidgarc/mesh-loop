@@ -58,12 +58,25 @@ assert_scene_zero() {
   pass "pricing policies are scene zero"
 }
 
+wait_for_ingress_host() {
+  local hostname="$1"
+  local path="${2:-/}"
+
+  for _ in {1..60}; do
+    if curl -fsSL --max-time 3 -H "Host: ${hostname}" "http://127.0.0.1${path}" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 assert_demo_links() {
-  wait_for_http "http://127.0.0.1:23000/" || fail "portal demo link is not reachable"
-  wait_for_http "http://127.0.0.1:23080/" || fail "Argo CD demo link is not reachable"
-  wait_for_http "http://127.0.0.1:20001/kiali/" || fail "Kiali demo link is not reachable"
-  wait_for_http "http://127.0.0.1:23001/login" || fail "Grafana demo link is not reachable"
-  pass "demo links are reachable"
+  wait_for_ingress_host "portal.mesh.local" || fail "portal ingress is not reachable"
+  wait_for_ingress_host "argocd.mesh.local" || fail "Argo CD ingress is not reachable"
+  wait_for_ingress_host "kiali.mesh.local" "/kiali/" || fail "Kiali ingress is not reachable"
+  wait_for_ingress_host "grafana.mesh.local" "/login" || fail "Grafana ingress is not reachable"
+  pass "demo ingress hostnames are reachable"
 }
 
 assert_no_docker_artifacts() {

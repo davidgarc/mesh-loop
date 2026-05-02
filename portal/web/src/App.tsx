@@ -48,14 +48,19 @@ import type {
 } from "./types";
 
 const personas = ["team-commerce", "team-pricing", "team-platform", "team-fulfillment"];
+const demoImages = [
+  "mesh-loop/checkout:0.1.0",
+  "mesh-loop/pricing:0.1.0",
+  "mesh-loop/inventory:0.1.0",
+];
 type Screen = "apps" | "requests" | "catalog";
 
 const initialPayload: AppPayload = {
-  name: "returns",
+  name: "loyalty",
   owner: "team-commerce",
-  namespace: "returns",
+  namespace: "loyalty",
   cluster: "east",
-  image: "mesh-loop/pricing:0.1.0",
+  image: "mesh-loop/checkout:0.1.0",
   port: 8080,
   replicas: 1,
 };
@@ -259,10 +264,19 @@ function AppsScreen({ persona }: { persona: string }): JSX.Element {
             <Input
               id="image"
               name="image"
+              list="demo-images"
               value={payload.image}
               onChange={(event) => updatePayload("image", event.target.value)}
               required
             />
+            <datalist id="demo-images">
+              {demoImages.map((image) => (
+                <option key={image} value={image} />
+              ))}
+            </datalist>
+            <p className="mt-2 text-xs font-semibold text-slate-500">
+              Demo images are loaded into both workload clusters during make up.
+            </p>
           </Field>
           <Field label="Port" htmlFor="port">
             <Input
@@ -360,6 +374,11 @@ function StatusPanel({
         <Metric label="Health" value={status?.health_status ?? "Pending"} />
         <Metric label="Argo app" value={status?.argocd_app ?? `app-${result.app.cluster}-${result.app.name}`} />
       </div>
+      {status?.message && (
+        <p className="mt-4 rounded-2xl bg-slate-100 p-4 text-sm font-semibold text-slate-600">
+          {status.message}
+        </p>
+      )}
       <pre className="mt-5 max-h-72 overflow-auto rounded-3xl bg-slate-950 p-4 text-xs leading-5 text-emerald-100">
         {result.diff}
       </pre>

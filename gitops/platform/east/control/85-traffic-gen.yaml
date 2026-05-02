@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: east-traffic-gen
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "85"
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/platform-component: traffic-gen
+spec:
+  project: mesh-loop
+  source:
+    repoURL: http://gitea.local/mesh/gitops
+    targetRevision: main
+    path: platform/east/traffic-gen
+  destination:
+    name: east
+    namespace: traffic-gen
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

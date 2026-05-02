@@ -1,5 +1,75 @@
 # Architecture
 
+## Topology at a glance
+
+```mermaid
+flowchart LR
+    user(["Presenter / Audience<br/>browser"])
+
+    subgraph host["host laptop (Docker Desktop)"]
+        subgraph mgmt["kind cluster: <b>mgmt</b><br/>(mesh-mgmt 10.201.0.0/16)"]
+            ingress["ingress-nginx<br/>:80 :443"]
+            argocd["Argo CD"]
+            gitea[("Gitea<br/>runtime Git")]
+            portal_web["portal-web"]
+            portal_api["portal-api<br/>SQLite"]
+            bridges["ingress-bridges<br/>(Service+Endpoints<br/>to east MetalLB)"]
+        end
+
+        subgraph east["kind cluster: <b>east</b><br/>(mesh-east 10.202.0.0/16)"]
+            east_istiod["istiod<br/>+ ztunnel + waypoint-less"]
+            east_ewgw["east-west<br/>gateway<br/>10.202.255.201"]
+            east_apps["checkout · pricing · inventory"]
+            east_obs["Kiali :20001<br/>Grafana :80"]
+            east_tg["traffic-gen<br/>(curl loop)"]
+        end
+
+        subgraph west["kind cluster: <b>west</b><br/>(mesh-west 10.203.0.0/16)"]
+            west_istiod["istiod<br/>+ ztunnel"]
+            west_ewgw["east-west<br/>gateway"]
+            west_apps["pricing · inventory"]
+        end
+    end
+
+    user -- "portal/argocd/kiali/grafana<br/>.mesh.local :80" --> ingress
+    ingress --> portal_web
+    ingress --> argocd
+    ingress --> bridges
+    bridges -. via mesh-east<br/>Docker network .-> east_obs
+
+    portal_web --> portal_api
+    portal_api -- "commit YAML" --> gitea
+    argocd -- "watch + apply" --> gitea
+    argocd -- "apply (kubeconfig)" --> east
+    argocd -- "apply (kubeconfig)" --> west
+
+    east_tg -- "GET /checkout (every 2s)" --> east_apps
+    east_apps -- "ambient mTLS" --> east_apps
+    east_apps -- "cross-cluster<br/>(east-west gateway)" --> west_ewgw
+    west_ewgw --> west_apps
+
+    east_istiod -- "remote secret" --> west
+    west_istiod -- "remote secret" --> east
+
+    classDef cluster fill:#0f172a,stroke:#334155,color:#fff
+    classDef host_box fill:#1e293b,stroke:#475569,color:#fff
+    class mgmt,east,west cluster
+    class host host_box
+```
+
+Key flows:
+
+- **GitOps loop:** Portal → Gitea → Argo CD → workload clusters. The user
+  never runs `kubectl apply`.
+- **Ingress flow:** Browser → host port 80 → `ingress-nginx` on mgmt →
+  in-cluster Service (portal/argocd) **or** `ingress-bridges` Service →
+  east cluster's MetalLB IP for kiali/grafana.
+- **Mesh data plane:** Same in-cluster DNS name from any caller. ztunnel
+  decides locality; cross-cluster traffic flows through the east-west
+  gateway. There's a continuous `traffic-gen` source so Kiali never sleeps.
+
+## Phase build-up
+
 Phase 1 creates three Kind clusters, each attached to its own Docker network.
 MetalLB runs in L2 mode on each cluster, with address pools derived from the
 corresponding Docker network subnet.
@@ -190,7 +260,12 @@ the local ambient data plane.
 
 | Component | Location | Notes |
 | --- | --- | --- |
-| Demo link manager | `infra/bootstrap/demo-links.sh` | Starts/stops local port-forwards for Portal, Argo CD, Kiali, and Grafana and manages demo host aliases when possible. |
-| Demo wrapper | `infra/bootstrap/demo.sh` | Runs `doctor`, reconciles `make up`, starts demo links, and prints the current walkthrough URLs. |
-| Reset script | `infra/bootstrap/reset-demo.sh` | Re-seeds runtime Gitea from local `gitops/`, clears/reseeds the portal DB, refreshes Argo CD, and verifies scene-zero apps/policies. |
-| Lifecycle cleanup | `pause`, `resume`, `down`, `nuke` | Stops/restores port-forwards around sleep cycles and removes demo host/image/network artifacts on teardown. |
+| Mgmt ingress | `gitops/argocd/ingress-nginx.yaml`; kind `extraPortMappings` 80/443 on `mgmt-control-plane` | Publishes the four demo URLs on host port 80. There is no `kubectl port-forward` in the demo path. See ADR 0006. |
+| Cross-cluster bridge | `gitops/platform/mgmt/ingress-routes/` | `Service` + manually-managed `Endpoints` in the `ingress-bridges` namespace point at static MetalLB IPs (`10.202.255.210` for Kiali, `10.202.255.211` for Grafana) on east. ArgoCD's default `Endpoints`/`EndpointSlice` exclusion is removed in `40-argocd.sh`. |
+| Continuous traffic | `gitops/platform/east/traffic-gen/` | Small `curlimages/curl` Deployment loops `GET /checkout` so Kiali shows live edges from the moment the demo opens. |
+| Demo link manager | `infra/bootstrap/demo-links.sh` | Manages `/etc/hosts` aliases and waits for the four ingress URLs to answer. Sudo is only required for the one-time `/etc/hosts` step (`make demo-hosts`). |
+| Demo wrapper | `infra/bootstrap/demo.sh` | Runs `doctor`, reconciles `make up`, blocks until URLs are reachable, then prints credentials via `creds.sh`. |
+| Credentials | `infra/bootstrap/creds.sh` (`make creds`) | Re-prints URLs, the Kiali graph deep link, the Grafana dashboard deep link, and the Argo CD admin password. Idempotent, safe to run any time. |
+| Status | `infra/bootstrap/status.sh` (`make status`) | One-screen health summary: Argo CD app counts, ambient namespaces per cluster, east-west gateway state, portal DB rows, URL reachability, traffic-gen rate. `VERBOSE=1` prints the full kubectl-get dump. |
+| Reset script | `infra/bootstrap/reset-demo.sh` | Re-seeds runtime Gitea from local `gitops/`, clears/reseeds the portal DB, refreshes Argo CD, and verifies scene-zero apps, policies, traffic-gen, and the ingress stack. |
+| Lifecycle cleanup | `pause`, `resume`, `down`, `nuke` | Stop/restart Kind containers around sleep cycles; remove demo host aliases, images, and Docker networks on teardown. |

@@ -18,6 +18,9 @@ deployment:
       memory: 128Mi
     limits:
       memory: 384Mi
+  service_type: LoadBalancer
+  service_annotations:
+    metallb.universe.tf/loadBalancerIPs: 10.202.255.210
 
 external_services:
   istio:
@@ -31,4 +34,5 @@ external_services:
 
 server:
   web_fqdn: kiali.mesh.local
-  web_port: 20001
+  web_port: 80
+  web_schema: http

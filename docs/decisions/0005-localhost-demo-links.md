@@ -2,7 +2,12 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR 0006](0006-ingress-published-demo-urls.md). The
+managed-port-forward approach was unreliable in practice: kubectl SPDY tunnels
+dropped silently during demos and were not auto-restarted, leaving dead tabs.
+A `sudo make demo` invocation also left `.demo/port-forwards/*.pid` and the
+kubectl child processes owned by root, so a subsequent non-sudo run could not
+clean them up.
 
 ## Context
 

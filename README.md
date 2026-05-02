@@ -16,8 +16,8 @@ applies the root app-of-apps, deploys ambient platform slices plus east-west
 gateways to both workload clusters, deploys `checkout`, `pricing`, and
 `inventory` plus default-deny pricing policies and Grafana dashboards through
 ApplicationSets, and runs the portal backend and frontend on `mgmt`. Phase 11
-adds reset/replay, managed demo port-forwards, host alias cleanup, and stronger
-pause/resume/nuke lifecycle behavior.
+adds reset/replay, an ingress-published demo URL surface, host alias cleanup,
+and stronger pause/resume/nuke lifecycle behavior.
 
 ## Prerequisites
 
@@ -50,11 +50,17 @@ The planned lifecycle is:
   build/load the portal API and web images, seed the portal Gitea token Secret,
   apply the root app, and deploy ambient platforms plus sample apps and mesh
   policies to `east` and `west`.
-- `make demo`: run pre-flight checks, reconcile `make up`, add demo host
-  aliases when possible, start managed port-forwards, and print the exact URLs
-  and demo-script pointer.
-- `make demo-zero-trust`: run the Phase 9 request, approve, deny, and revoke
-  access-flow demo.
+- `make demo`: run pre-flight checks, reconcile `make up`, wait for the four
+  demo URLs to answer through the mgmt ingress, manage `/etc/hosts` aliases
+  non-interactively when possible, and print URLs and credentials.
+- `make creds`: re-print the demo URLs, deep links, and the Argo CD admin
+  password at any point during the demo.
+- `make demo-hosts`: one-shot sudo step that adds the four `*.mesh.local`
+  hostnames to `/etc/hosts`. Only needed once per machine.
+- `make demo-zero-trust`: Playwright-driven acceptance test that proves the
+  request, approve, deny, and revoke flow works end to end. Useful for
+  regression coverage; the live demo (Scenes 3 and 4) is human-driven through
+  the Portal UI per `docs/demo-script.md`.
 - `make demo-call-trace`: run repeated `pricing` calls from a debug pod in the
   `checkout` namespace and print the responding cluster/pod.
 - `make demo-failover`: approve east/west pricing grants through the portal,
@@ -63,16 +69,19 @@ The planned lifecycle is:
 - `make demo-shift-90-10`, `make demo-shift-50-50`, and
   `make demo-shift-0-100`: commit the selected pricing `HTTPRoute` preset to
   runtime Gitea and wait for Argo CD to reconcile it.
-- `make status`: print current cluster and MetalLB health.
-- `make pause`: stop managed demo port-forwards and Kind node containers while
-  preserving cluster, Gitea, Argo CD, and portal state.
-- `make resume`: restart paused Kind node containers, refresh the root app, and
-  restart demo port-forwards if `make demo` had enabled them.
+- `make status`: one-screen platform health: Argo CD synced/healthy counts,
+  ambient namespace count and east-west gateway state per cluster, portal DB
+  row counts, four demo URLs reachable, and current traffic-gen rate. Set
+  `VERBOSE=1` for the full kubectl dump.
+- `make pause`: stop Kind node containers while preserving cluster, Gitea,
+  Argo CD, and portal state.
+- `make resume`: restart paused Kind node containers, refresh the root app,
+  and re-publish demo links if `make demo` had enabled them.
 - `make reset-demo`: force-push the source-controlled GitOps baseline back into
   runtime Gitea, clear/reseed the portal SQLite DB, and wait for scene-zero
-  sample apps and default-deny policies.
-- `make down`: stop demo port-forwards, remove demo host aliases when possible,
-  and remove Kind clusters and Docker networks.
+  sample apps, default-deny policies, traffic-gen, and the ingress stack.
+- `make down`: remove demo host aliases when possible, and remove Kind clusters
+  and Docker networks.
 - `make nuke`: run `down`, remove local `mesh-loop/*` demo images, remove
   mesh-loop Docker volumes if any exist, and clear `.demo/`.
 
@@ -119,7 +128,9 @@ not committed to Git.
 
 ## Sample Apps
 
-Phase 6 builds local images tagged `mesh-loop/<app>:0.1.0` for:
+Phase 6 builds local images tagged `mesh-loop/<app>:0.1.0` and loads each image
+into both workload clusters so portal-onboarded demo apps can target either
+`east` or `west`:
 
 - `checkout`: deployed only to `east`, exposed by a `LoadBalancer` service.
 - `pricing`: deployed to both `east` and `west`.
@@ -179,17 +190,32 @@ portal API service in the `portal` namespace.
 
 ## Executive Demo Links
 
-`make demo` starts managed port-forwards and records their PIDs under
-`.demo/port-forwards/`:
+`make demo` brings up the platform and routes the four demo URLs through an
+ingress-nginx controller running on `mgmt`. The kind cluster publishes host
+ports 80 and 443 so no `kubectl port-forward` is involved:
 
-- Portal: `http://portal.mesh.local:23000/` or `http://127.0.0.1:23000/`
-- Argo CD: `http://argocd.mesh.local:23080/` or `http://127.0.0.1:23080/`
-- Kiali: `http://kiali.mesh.local:20001/kiali/` or `http://127.0.0.1:20001/kiali/`
-- Grafana: `http://grafana.mesh.local:23001/` or `http://127.0.0.1:23001/`
+- Portal: `http://portal.mesh.local/`
+- Argo CD: `http://argocd.mesh.local/`
+- Kiali: `http://kiali.mesh.local/kiali/`
+- Grafana: `http://grafana.mesh.local/`
 
-If `/etc/hosts` cannot be updated without an interactive sudo prompt, the
-script leaves the host file unchanged and the localhost URLs remain valid. Set
-`MESH_LOOP_SKIP_HOSTS=1` to force localhost-only behavior.
+Argo CD login is `admin` with the password printed by `make demo`. You can
+also retrieve it with:
+
+```sh
+kubectl --context kind-mgmt -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 --decode
+```
+
+`make demo` does not require `sudo`. The only step that needs root is the
+one-time `/etc/hosts` edit so the four `*.mesh.local` names resolve to
+`127.0.0.1`. Run it once with `sudo make demo-hosts`. If you can't or don't
+want to touch `/etc/hosts`, set `MESH_LOOP_SKIP_HOSTS=1` and reach the URLs
+with explicit Host headers, e.g.:
+
+```sh
+curl -H 'Host: portal.mesh.local' http://127.0.0.1/
+```
 
 ## Phase Roadmap
 

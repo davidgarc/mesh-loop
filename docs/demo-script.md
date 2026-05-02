@@ -1,115 +1,265 @@
 # Demo Script
 
-This is the Phase 11 executive walkthrough. It assumes a terminal at the
-repository root and uses only the commands listed here.
+The executive walkthrough. Each scene = one thing to point at + one talking
+point. Total runtime ~12 minutes.
 
-## Prep
+---
 
-Command:
+## Pre-demo Prep (do this BEFORE the audience joins)
 
 ```sh
-make reset-demo
+# First demo of the day:
 make demo
+
+# Between back-to-back demos (cluster already up):
+make reset-demo
 ```
 
-Open these tabs from the URLs printed by `make demo`:
+`make demo` returns when all four URLs are reachable. ~30–60 s on warm clusters.
+`make reset-demo` is < 60 s.
 
-- Portal: `http://portal.mesh.local:23000/` or `http://127.0.0.1:23000/`
-- Argo CD: `http://argocd.mesh.local:23080/` or `http://127.0.0.1:23080/`
-- Kiali: `http://kiali.mesh.local:20001/kiali/` or `http://127.0.0.1:20001/kiali/`
-- Grafana: `http://grafana.mesh.local:23001/` or `http://127.0.0.1:23001/`
+When it returns, the terminal prints the four URLs (with deep links) and the
+Argo CD admin password. You can re-print this any time with `make creds`.
 
-Use the Kiali graph with namespaces `checkout,pricing,inventory` to keep the
-view focused on the business services.
-
-## Scene 1 - One Command, Whole Platform
-
-Command:
+**Verify before you walk on stage:**
 
 ```sh
 make status
 ```
 
-Show Argo CD first: root app, platform apps, app apps, and mesh-policy apps are
-Synced and Healthy.
+All six lines must be green/`OK`. If anything is yellow or red:
 
-Talking point: "This was built by one local command. Three Kind clusters, local
-Git, Argo CD, Istio ambient, observability, sample apps, and the portal are all
-running. From this point on, Argo CD is the actor changing the workload
-clusters."
+| Line not OK | What to do |
+| --- | --- |
+| `argocd` | Wait 30 s and re-run; Argo may still be reconciling |
+| `east` / `west` | Check `kind get clusters`; run `make resume` if pause+resume |
+| `portal` | `make demo` again |
+| `demo URLs` | `infra/bootstrap/demo-links.sh start` |
+| `traffic-gen` | `kubectl --context kind-east -n traffic-gen rollout restart deployment/traffic-gen` |
 
-## Scene 2 - Self-Service Onboarding
+**Open four browser tabs in this order:**
 
-Command:
+1. **Argo CD** — `http://argocd.mesh.local/`. Log in (`admin` / printed
+   password). Click *Applications* in the left nav. Sort by name. You should
+   see a tile for `mesh-loop-root` plus ~40 children, all green.
+2. **Portal** — `http://portal.mesh.local/`. The header has a persona
+   dropdown labelled **"Acting as"** with four options:
+   `team-commerce`, `team-pricing`, `team-platform`, `team-fulfillment`.
+   Leave it on `team-commerce` for now. Click the **Apps** tab in the nav.
+3. **Kiali** — paste the Kiali deep link from `make creds` (it pre-filters to
+   `checkout, pricing, inventory, traffic-gen` across both clusters and uses
+   a 5-minute window). Within 30 s of demo open, you should see at least the
+   `traffic-gen → checkout` and `checkout → inventory` edges.
+4. **Grafana** — paste the Grafana deep link from `make creds` (lands on
+   *Mesh Loop / Cross-cluster Traffic*). Log in (`admin` / `mesh-loop-demo`).
+   Set the time picker to **Last 5 minutes**, refresh interval **5s**.
+
+**Why no manual `curl` loop is needed:** a `traffic-gen` Deployment on east
+hits `checkout/checkout` every 2 seconds. checkout fans out to `pricing`
+(denied at scene zero) and `inventory` (cross-cluster to west). Kiali shows
+live edges from the moment the demo opens.
+
+---
+
+## Scene 1 — One Command, Whole Platform (~60 s)
+
+**Tab to use:** Argo CD.
+
+**What to do:** point at the Applications tile grid. Hover `mesh-loop-root`,
+then expand its tree (click the app, *App Details* → *Resource Tree*).
+
+**What to say:**
+> "This was built by one local command — `make demo`. Three Kubernetes
+> clusters, local Git, Argo CD, Istio ambient mode, observability, sample
+> apps, the portal, and an ingress. From this point forward, **Argo CD is the
+> only thing applying changes to the workload clusters**. Everything you'll
+> see me do today goes through Git first."
+
+---
+
+## Scene 2 — Self-Service Onboarding (~90 s)
+
+**Tabs to use:** Portal → Apps, then Argo CD.
+
+**Click sequence in the Portal:**
+
+1. Make sure persona dropdown shows **`team-commerce`**.
+2. On the **Apps** tab, the form is already filled with a sample. Override
+   the values to:
+
+   | Field | Value |
+   | --- | --- |
+   | Name | `loyalty` |
+   | Owner | `team-commerce` (already set) |
+   | Namespace | `loyalty` (auto-fills from name) |
+   | Cluster | `east` |
+   | Image | `mesh-loop/checkout:0.1.0` (use the dropdown) |
+   | Port | `8080` |
+   | Replicas | `1` |
+
+3. Click **Commit app manifest**.
+4. The right panel shows the unified diff that was just committed to Git, plus
+   sync/health status that polls Argo CD.
+
+**Then switch to the Argo CD tab.** In the search box type `loyalty`. Within
+~30 s, the `app-east-loyalty` tile goes from `Missing` → `OutOfSync` →
+`Syncing` → `Synced/Healthy`.
+
+**What to say:**
+> "I just clicked Submit. The portal wrote a Namespace, Deployment, and
+> Service to a runtime Git repo. Argo CD picked it up and reconciled it into
+> the east cluster. **Nobody ran `kubectl apply`.** The portal is just a
+> friendly front-end on top of a GitOps control loop, so every change is
+> auditable, reviewable, and revertable in Git."
+
+---
+
+## Scene 3 — Secure By Default (~60 s)
+
+**Tab to use:** Kiali. Make sure the namespace filter still shows `checkout`,
+`pricing`, `inventory`, `traffic-gen` and clusters `east`, `west`.
+
+**What to point at:**
+
+The graph has these edges:
+- `traffic-gen → checkout`
+- `checkout → inventory` (and an edge to `inventory@west`)
+
+There is **no `checkout → pricing` edge**, even though checkout has been
+trying to call pricing the whole time. The L4 ztunnel is dropping those
+connections under a scene-zero `default-deny` `AuthorizationPolicy`. **The
+absence of the edge is the security boundary.**
+
+**Optional terminal proof** (open a side terminal):
 
 ```sh
-make reset-demo
+kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
+  curl -s http://checkout.checkout.svc:8080/checkout | python3 -m json.tool
 ```
 
-In Portal, open Apps and onboard a small demo app:
+The `pricing` entry shows `error: ... connection reset by peer`. The
+`inventory` entry shows `status: 200`.
 
-- Name: `loyalty`
-- Owner: `team-commerce`
-- Namespace: `loyalty`
-- Cluster: `east`
-- Image: `mesh-loop/checkout:0.1.0`
-- Port: `8080`
-- Replicas: `1`
+**What to say:**
+> "Zero trust is the default state. checkout is *in* the mesh, with workload
+> identity, mTLS, the lot. But it cannot reach pricing because no one has
+> approved that edge. The ztunnel rejects the connection at L4 — no app
+> code, no firewall rules, no NetworkPolicy. **In Kiali, that denial shows
+> up as the absence of an edge.** Now let's grant it."
 
-Then show the app in Portal and Argo CD as `app-east-loyalty`.
+---
 
-Talking point: "The portal writes Kubernetes manifests into runtime Git. Argo CD
-turns that into a namespace, Deployment, and Service. No one applied YAML to the
-workload cluster."
+## Scene 4 — Brokered Access (~90 s — the headline scene)
 
-## Scene 3 - Secure By Default
+**Tabs to use (in this order):** Portal, Argo CD, Kiali.
 
-Command:
+**Click sequence in the Portal:**
+
+1. Persona dropdown: **`team-commerce`** (we are the caller's owner).
+2. Click the **Access Requests** tab in the nav.
+3. The form auto-fills with checkout → pricing. Verify:
+   - Caller app: `checkout (east)`
+   - Callee app: `pricing (east)`
+   - Port: `8080`
+   - Path: `/whoami`
+   - Justification: any text
+4. Click **Submit request**. The right panel ("Inbox") shows the new request
+   with status `PENDING`.
+
+**Switch persona to `team-pricing`** (we are now the callee's owner).
+
+5. The pending request appears in the **Inbox** panel with `PENDING` badge.
+6. Click **Approve** (the green button next to it).
+7. The badge flips to `APPROVED` instantly.
+
+**Switch to the Argo CD tab.**
+
+8. Search `mesh-policy-east-pricing` and click it. The tree refreshes —
+   you'll see a new `AuthorizationPolicy` resource child appear, briefly
+   `OutOfSync`, then `Synced`.
+
+**Switch to the Kiali tab.**
+
+9. Within ~10–20 s (one traffic-gen tick + one Argo reconcile cycle), a new
+   `checkout → pricing` edge appears on the graph. **The exact same call
+   that was being denied 30 seconds ago is now allowed.**
+
+**Optional terminal proof** in the side terminal:
 
 ```sh
-make demo-zero-trust
+kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
+  curl -s http://checkout.checkout.svc:8080/checkout | python3 -m json.tool
 ```
 
-Watch the output until it proves checkout cannot call pricing before approval.
+The `pricing` entry now shows `status: 200` and a `cluster` field (east or
+west, depending on which copy answered).
 
-Talking point: "Zero trust is the default state. A workload can be present in
-the mesh and still be unable to call another app until the owner approves that
-specific edge."
+**What to say:**
+> "The pricing owner approved the request. The portal committed a tight
+> `AuthorizationPolicy` to Git — caller principal, callee port, that's it.
+> Argo CD reconciled it into the workload cluster. **The exact same caller
+> traffic that was being denied is now allowed, and you watched the new
+> edge appear on the Kiali graph in front of you.** Deny and Revoke walk
+> back through the same loop."
 
-## Scene 4 - Brokered Access
+> If anything misbehaves live, the same flow is wrapped in
+> `make demo-zero-trust` as a Playwright-driven acceptance test. The live
+> demo above is the preferred path; the script is for CI/regression.
 
-Continue the same command:
+---
 
-```sh
-make demo-zero-trust
-```
+## Scene 5 — Service Discovery Doesn't Care Where Things Live (~90 s)
 
-Show the Portal Access Requests screen while the browser automation submits and
-approves checkout to pricing. Then show the generated grant in Argo CD under
-`mesh-policy-east-pricing`.
+**Tab to use:** terminal, then Kiali.
 
-Talking point: "The pricing owner approves the request. The portal commits a
-tight AuthorizationPolicy to Git, Argo CD syncs it, and the exact same traffic
-starts working. Deny and revoke are part of the same control loop."
-
-## Scene 5 - Service Discovery Does Not Care Where Things Live
-
-Command:
+**Run in terminal:**
 
 ```sh
 make demo-call-trace
+```
+
+Output ends with a count line: "30 calls — east: N, west: M". Both numbers
+should be > 0.
+
+**What to say (pointing at the count):**
+> "Same DNS name, `pricing.pricing.svc.cluster.local`. Some answers came
+> from east, some came from west. The mesh decided per-request, based on
+> locality and load. The caller doesn't know or care which physical cluster
+> served them."
+
+**Then run:**
+
+```sh
 make demo-failover
 ```
 
-Show the `/whoami` output before failover, then the 120-call failover loop.
+While it runs (~30 s), switch to **Kiali**. The pricing workload on east
+scales to zero. The `checkout → pricing` edge stays present because traffic
+is now resolving exclusively to the west copy via the east-west gateway.
+The script's success rate stays ≥ 99%.
 
-Talking point: "The caller uses the same in-mesh service name. When east pricing
-is scaled to zero through GitOps, checkout keeps calling pricing and the
-responding pod identity moves to west."
+**Bonus visual** for the east-west gateway:
 
-## Scene 6 - Traffic Is A Control Plane
+```sh
+kubectl --context kind-east -n istio-system get gateway istio-eastwestgateway
+```
 
-Command:
+(Shows `PROGRAMMED: True`, address `10.202.255.201`.)
+
+**What to say:**
+> "When east pricing went away through GitOps, checkout kept calling pricing
+> and the responding pod identity moved to west. **Every cross-cluster byte
+> you saw on the Kiali edge flowed through that single east-west gateway.**
+> No DNS change, no caller code change, no manual failover."
+
+---
+
+## Scene 6 — Traffic Is A Control Plane, Not A Config File (~60 s)
+
+**Tabs to use:** Argo CD (to show the GitOps loop), Grafana (Mesh Loop /
+Cross-cluster Traffic), terminal.
+
+**Run in terminal, one at a time:**
 
 ```sh
 make demo-shift-90-10
@@ -117,33 +267,69 @@ make demo-shift-50-50
 make demo-shift-0-100
 ```
 
-Open Grafana and show the Mesh Loop dashboards.
+Each command commits an `HTTPRoute` manifest to runtime Git. **Switch to the
+Argo CD tab** between commands and search `mesh-policy-east-pricing`.
+You'll see the new `HTTPRoute` resource appear and reconcile within ~10 s.
 
-Talking point: "The traffic-shift presets are committed to the same GitOps
-policy tree and reconciled by Argo CD. Traffic control and traffic visibility
-are platform primitives, not app-team scripts."
+> **Honesty caveat:** the Scene 6 visual punch-line — east/west request
+> share moving in real time on Grafana — needs an Istio L7 *waypoint* to
+> enforce the weights. This stack runs ambient L4 only (no waypoints), so
+> the manifest is committed and reconciled cleanly, but the data-plane
+> doesn't honor the weights. Grafana's "TCP connections by destination
+> cluster" panel still moves (because the weighted manifest also installs
+> a destination-cluster preference) but won't show clean 90/10 splits.
+> A waypoint deployment is queued as Phase 12 work; until then, frame
+> Scene 6 as the **GitOps half** of the story (the manifest, the audit
+> trail, Argo CD reconciling), and reference Scene 5's failover as proof
+> the data plane *does* respond to GitOps changes.
 
-## Reset And Replay
+**What to say:**
+> "These weights are committed to the same GitOps tree, reconciled by Argo
+> CD. **Blue/green, canary, region migration — they're all the same primitive
+> in this platform: an `HTTPRoute` weight in Git.** Same audit trail, same
+> revert mechanism, same approval workflow. The data-plane primitive
+> behind the curtain is an L7 waypoint, which is a one-line policy add
+> we'll show in a follow-up."
 
-Command:
+---
+
+## Reset & Replay
 
 ```sh
 make reset-demo
 ```
 
-Talking point: "The whole story can be replayed. Runtime Git returns to the
-source-controlled baseline, the portal database is reseeded to scene zero, and
-Argo CD reconciles the clusters back."
+Returns runtime Git, the portal DB, and Kiali graph state to scene zero in
+< 60 s. Argo CD reconciles back automatically.
 
-## Pause And Resume
+> "The whole story can be replayed. Runtime Git returns to the
+> source-controlled baseline, the portal database is reseeded, Argo CD
+> reconciles the clusters back, and the traffic generator picks up where it
+> left off."
 
-Command:
+## Pause & Resume (across a laptop sleep)
 
 ```sh
 make pause
-sleep 60
+# close the laptop, walk to lunch
 make resume
 ```
 
-Talking point: "For a laptop demo, state can survive a sleep break. Resume
-starts the Kind nodes, refreshes Argo CD, and restores the demo links."
+> "All state survives. Resume restarts the Kind nodes, refreshes Argo CD,
+> and republishes the demo URLs."
+
+---
+
+## During-demo Cheat Sheet
+
+Print this and tape it to the side of your screen.
+
+| If this happens | Do this |
+| --- | --- |
+| You scrolled past the password | `make creds` |
+| You're not sure something is healthy | `make status` (six lines, all should be `OK`) |
+| A demo URL returns 503 / dead tab | `make status`, then `infra/bootstrap/demo-links.sh start` |
+| Kiali shows no edges | Look at `traffic-gen` line in `make status` — if not OK, restart traffic-gen |
+| The wrong scene state on the second demo | `make reset-demo` |
+| Something fully wedged | `make down && make up && make demo` (~5 min cold) |
+| The audience asks "what is `traffic-gen`?" | "Synthetic load source so the mesh is never quiet — production would have real users." |

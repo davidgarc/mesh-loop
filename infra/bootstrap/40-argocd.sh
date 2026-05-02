@@ -41,6 +41,67 @@ else
   log "Argo CD server local HTTP setting already configured"
 fi
 
+log "Allowing Argo CD to manage Endpoints / EndpointSlice resources (default upstream excludes them)"
+# The upstream argocd-cm excludes Endpoints + EndpointSlice from sync. We need
+# them so the ingress-bridges namespace can route to east-cluster LoadBalancer
+# IPs. Keep every other default exclusion intact.
+kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get configmap argocd-cm -o json \
+  | python3 -c '
+import json, sys
+cm = json.load(sys.stdin)
+exclusions = """### Internal Kubernetes resources excluded reduce the number of watched events
+- apiGroups:
+  - coordination.k8s.io
+  kinds:
+  - Lease
+### Internal Kubernetes Authz/Authn resources excluded reduce the number of watched events
+- apiGroups:
+  - authentication.k8s.io
+  - authorization.k8s.io
+  kinds:
+  - SelfSubjectReview
+  - TokenReview
+  - LocalSubjectAccessReview
+  - SelfSubjectAccessReview
+  - SelfSubjectRulesReview
+  - SubjectAccessReview
+### Intermediate Certificate Request excluded reduce the number of watched events
+- apiGroups:
+  - certificates.k8s.io
+  kinds:
+  - CertificateSigningRequest
+- apiGroups:
+  - cert-manager.io
+  kinds:
+  - CertificateRequest
+### Cilium internal resources excluded reduce the number of watched events and UI Clutter
+- apiGroups:
+  - cilium.io
+  kinds:
+  - CiliumIdentity
+  - CiliumEndpoint
+  - CiliumEndpointSlice
+### Kyverno intermediate and reporting resources excluded reduce the number of watched events and improve performance
+- apiGroups:
+  - kyverno.io
+  - reports.kyverno.io
+  - wgpolicyk8s.io
+  kinds:
+  - PolicyReport
+  - ClusterPolicyReport
+  - EphemeralReport
+  - ClusterEphemeralReport
+  - AdmissionReport
+  - ClusterAdmissionReport
+  - BackgroundScanReport
+  - ClusterBackgroundScanReport
+  - UpdateRequest
+"""
+cm.setdefault("data", {})["resource.exclusions"] = exclusions
+print(json.dumps(cm))
+' \
+  | kubectl --context kind-mgmt apply -f - >/dev/null
+
 log "Tuning Argo CD repo-server probes for local Docker resume latency"
 kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" patch deployment argocd-repo-server \
   --type json \

@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ingress-routes
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "80"
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  project: mesh-loop
+  source:
+    repoURL: http://gitea.local/mesh/gitops
+    targetRevision: main
+    path: platform/mgmt/ingress-routes
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ingress-bridges
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traffic-gen
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    istio.io/dataplane-mode: ambient
+    mesh-loop.dev/owner: team-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-gen
+  namespace: traffic-gen
+  labels:
+    app: traffic-gen
+    app.kubernetes.io/name: traffic-gen
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: traffic-gen
+  template:
+    metadata:
+      labels:
+        app: traffic-gen
+        app.kubernetes.io/name: traffic-gen
+        app.kubernetes.io/part-of: mesh-loop
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: east-worker
+      containers:
+        - name: traffic-gen
+          image: curlimages/curl:8.11.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TARGET_URL
+              value: http://checkout.checkout.svc.cluster.local:8080/checkout
+            - name: SLEEP_SECONDS
+              value: "2"
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -u
+              echo "traffic-gen targeting ${TARGET_URL} every ${SLEEP_SECONDS}s"
+              # Wait until checkout is reachable so we don't spam errors at startup.
+              until curl -fsS --max-time 2 \
+                "http://checkout.checkout.svc.cluster.local:8080/healthz" \
+                >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "checkout is reachable; entering steady-state loop"
+              while true; do
+                curl -fsS --max-time 3 "${TARGET_URL}" >/dev/null 2>&1 || true
+                sleep "${SLEEP_SECONDS}"
+              done
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
