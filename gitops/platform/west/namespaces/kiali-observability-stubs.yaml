@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    istio.io/dataplane-mode: ambient
+    mesh-loop.dev/observability-stub: "true"
+    mesh-loop.dev/owner: team-platform
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traffic-gen
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    istio.io/dataplane-mode: ambient
+    mesh-loop.dev/observability-stub: "true"
+    mesh-loop.dev/owner: team-platform

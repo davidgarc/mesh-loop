@@ -29,13 +29,15 @@ kubectl --context kind-mgmt apply -f "${ROOT_DIR}/gitops/argocd/root-app.yaml"
 log "Requesting hard refresh for mesh-loop Argo CD applications"
 refresh_mesh_loop_apps
 
+root_ready=0
 for attempt in {1..180}; do
   sync_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application mesh-loop-root -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
   health_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application mesh-loop-root -o jsonpath='{.status.health.status}' 2>/dev/null || true)"
 
   if [[ "${sync_status}" == "Synced" && "${health_status}" == "Healthy" ]]; then
     log "Root app is Synced and Healthy"
-    exit 0
+    root_ready=1
+    break
   fi
 
   if (( attempt % 15 == 0 )); then
@@ -45,5 +47,12 @@ for attempt in {1..180}; do
   sleep 2
 done
 
-kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" describe application mesh-loop-root || true
-die "root app did not become Synced and Healthy; sync=${sync_status:-unset} health=${health_status:-unset}"
+if [[ "${root_ready}" != "1" ]]; then
+  kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" describe application mesh-loop-root || true
+  die "root app did not become Synced and Healthy; sync=${sync_status:-unset} health=${health_status:-unset}"
+fi
+
+for cluster in east west; do
+  export_kind_kubeconfig "${cluster}"
+  ensure_eastwest_gateway_ready "${cluster}"
+done

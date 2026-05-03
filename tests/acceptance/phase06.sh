@@ -144,8 +144,8 @@ kubectl --context kind-east -n checkout rollout status deployment/checkout --tim
 assert_ambient_namespace east checkout
 assert_no_sidecar east checkout
 
-if kubectl --context kind-west get namespace checkout >/dev/null 2>&1; then
-  printf 'FAIL checkout namespace unexpectedly exists on west\n' >&2
+if kubectl --context kind-west -n checkout get deployment checkout >/dev/null 2>&1; then
+  printf 'FAIL checkout workload unexpectedly exists on west\n' >&2
   exit 1
 fi
 printf 'PASS checkout is deployed only on east\n'

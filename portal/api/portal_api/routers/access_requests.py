@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ def list_access_requests(session: SessionDep) -> list[AccessRequestModel]:
 def create_access_request(
     payload: AccessRequestCreate,
     session: SessionDep,
+    response: Response,
 ) -> AccessRequestModel:
     if payload.caller_app_id == payload.callee_app_id:
         raise HTTPException(status_code=400, detail="caller and callee must be different apps")
@@ -34,6 +35,23 @@ def create_access_request(
     existing_ids = set(session.scalars(select(AppModel.id).where(AppModel.id.in_(app_ids))).all())
     if existing_ids != app_ids:
         raise HTTPException(status_code=404, detail="caller or callee app not found")
+
+    active_duplicate = session.scalars(
+        select(AccessRequestModel)
+        .where(
+            AccessRequestModel.caller_app_id == payload.caller_app_id,
+            AccessRequestModel.callee_app_id == payload.callee_app_id,
+            AccessRequestModel.port == payload.port,
+            AccessRequestModel.path == payload.path,
+            AccessRequestModel.status.in_(
+                [AccessRequestStatus.pending, AccessRequestStatus.approved]
+            ),
+        )
+        .order_by(AccessRequestModel.id.desc())
+    ).first()
+    if active_duplicate is not None:
+        response.status_code = status.HTTP_200_OK
+        return active_duplicate
 
     request = AccessRequestModel(
         caller_app_id=payload.caller_app_id,

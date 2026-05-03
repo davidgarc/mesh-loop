@@ -91,6 +91,69 @@ kind_context() {
   printf 'kind-%s\n' "$1"
 }
 
+eastwest_gateway_service_name() {
+  local cluster="$1"
+  local context
+  local svc_name
+
+  context="$(kind_context "${cluster}")"
+  svc_name="$(
+    kubectl --context "${context}" -n istio-system get service \
+      -l gateway.networking.k8s.io/gateway-name=istio-eastwestgateway \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+  )"
+  if [[ -z "${svc_name}" ]]; then
+    svc_name="istio-eastwestgateway"
+  fi
+  printf '%s\n' "${svc_name}"
+}
+
+ensure_eastwest_gateway_ready() {
+  local cluster="$1"
+  local context
+  local svc_name
+  local external_ip
+  local programmed
+
+  context="$(kind_context "${cluster}")"
+  if ! kubectl --context "${context}" -n istio-system get gateway istio-eastwestgateway \
+    >/dev/null 2>&1; then
+    die "${cluster} istio-eastwestgateway Gateway is missing"
+  fi
+
+  for attempt in {1..120}; do
+    if (( attempt == 1 || attempt % 15 == 0 )); then
+      kubectl --context "${context}" -n istio-system annotate gateway istio-eastwestgateway \
+        "mesh-loop.dev/reconcile-at=$(date +%s)" --overwrite >/dev/null 2>&1 || true
+    fi
+
+    svc_name="$(eastwest_gateway_service_name "${cluster}")"
+    programmed="$(
+      kubectl --context "${context}" -n istio-system get gateway istio-eastwestgateway \
+        -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null || true
+    )"
+    external_ip="$(
+      kubectl --context "${context}" -n istio-system get service "${svc_name}" \
+        -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true
+    )"
+
+    if [[ "${programmed}" == "True" && -n "${external_ip}" ]]; then
+      kubectl --context "${context}" -n istio-system rollout status deployment \
+        -l gateway.networking.k8s.io/gateway-name=istio-eastwestgateway \
+        --timeout=180s >/dev/null
+      kubectl --context "${context}" -n istio-system annotate gateway istio-eastwestgateway \
+        mesh-loop.dev/reconcile-at- >/dev/null 2>&1 || true
+      log "${cluster} east-west gateway is ready at ${external_ip}"
+      return 0
+    fi
+
+    sleep 2
+  done
+
+  kubectl --context "${context}" -n istio-system get gateway,svc,deploy,pod || true
+  die "${cluster} east-west gateway did not become Programmed with a LoadBalancer IP"
+}
+
 kind_cluster_exists() {
   local cluster="$1"
   kind get clusters 2>/dev/null | grep -Fxq "${cluster}"

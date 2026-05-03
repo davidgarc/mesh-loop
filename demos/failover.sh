@@ -20,6 +20,9 @@ EAST_PRICING_APP_PATH="apps/east/pricing/app.yaml"
 TRACE_CALLS="${TRACE_CALLS:-30}"
 FAILOVER_CALLS="${FAILOVER_CALLS:-120}"
 CALL_DELAY_SECONDS="${CALL_DELAY_SECONDS:-0.2}"
+CURL_RETRIES="${CURL_RETRIES:-1}"
+CURL_RETRY_DELAY_SECONDS="${CURL_RETRY_DELAY_SECONDS:-0}"
+CURL_MAX_TIME_SECONDS="${CURL_MAX_TIME_SECONDS:-3}"
 GATEWAY_SELECTOR="gateway.networking.k8s.io/gateway-name=istio-eastwestgateway"
 
 cleanup() {
@@ -264,6 +267,12 @@ ensure_grant() {
   local approve_response
   local approve_status
 
+  if kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy from-checkout \
+    >/dev/null 2>&1; then
+    pass "checkout to pricing in ${callee_cluster} is already approved"
+    return 0
+  fi
+
   apps_json="$(portal_api GET /apps)"
   checkout_id="$(app_id "${apps_json}" checkout east)"
   pricing_id="$(app_id "${apps_json}" pricing "${callee_cluster}")"
@@ -282,13 +291,10 @@ ensure_grant() {
   wait_for_policy_present "${callee_cluster}" from-checkout
 }
 
-restart_gateway_if_present() {
+rollout_eastwest_gateway() {
   local cluster="$1"
 
-  if ! kubectl --context "kind-${cluster}" -n istio-system get deployment \
-    -l "${GATEWAY_SELECTOR}" --no-headers 2>/dev/null | grep -q .; then
-    return 0
-  fi
+  ensure_eastwest_gateway_ready "${cluster}"
 
   kubectl --context "kind-${cluster}" -n istio-system rollout restart deployment \
     -l "${GATEWAY_SELECTOR}" >/dev/null
@@ -332,7 +338,13 @@ ensure_curl_pod() {
 
 curl_pricing() {
   kubectl --context kind-east -n checkout exec "${CURL_POD}" -- \
-    curl -fsS --retry 5 --retry-all-errors --retry-delay 1 --max-time 5 "${PRICING_URL}"
+    curl -fsS \
+      --retry "${CURL_RETRIES}" \
+      --retry-all-errors \
+      --retry-delay "${CURL_RETRY_DELAY_SECONDS}" \
+      --connect-timeout 2 \
+      --max-time "${CURL_MAX_TIME_SECONDS}" \
+      "${PRICING_URL}"
 }
 
 run_call_loop() {
@@ -451,8 +463,8 @@ ensure_grant east
 ensure_grant west
 restart_ztunnel east
 restart_ztunnel west
-restart_gateway_if_present east
-restart_gateway_if_present west
+rollout_eastwest_gateway east
+rollout_eastwest_gateway west
 prepare_pricing_deployment east
 prepare_pricing_deployment west
 ensure_curl_pod

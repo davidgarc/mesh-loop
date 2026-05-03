@@ -60,37 +60,15 @@ wait_for_http() {
   return 1
 }
 
-gateway_service_name() {
-  local cluster="$1"
-  local svc_name
-
-  svc_name="$(kubectl --context "kind-${cluster}" -n istio-system get service \
-    -l gateway.networking.k8s.io/gateway-name=istio-eastwestgateway \
-    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [[ -z "${svc_name}" ]]; then
-    svc_name="istio-eastwestgateway"
-  fi
-  printf '%s\n' "${svc_name}"
-}
-
 wait_for_gateway_ip() {
   local cluster="$1"
   local svc_name
   local ip=""
 
-  for _ in {1..120}; do
-    svc_name="$(gateway_service_name "${cluster}")"
-    ip="$(kubectl --context "kind-${cluster}" -n istio-system get service "${svc_name}" -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
-    if [[ -n "${ip}" ]]; then
-      printf 'PASS %s east-west gateway %s has external IP %s\n' "${cluster}" "${svc_name}" "${ip}"
-      return 0
-    fi
-    sleep 2
-  done
-
-  kubectl --context "kind-${cluster}" -n istio-system get gateway,svc,pod || true
-  printf 'FAIL %s east-west gateway did not get an external IP\n' "${cluster}" >&2
-  return 1
+  ensure_eastwest_gateway_ready "${cluster}"
+  svc_name="$(eastwest_gateway_service_name "${cluster}")"
+  ip="$(kubectl --context "kind-${cluster}" -n istio-system get service "${svc_name}" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+  printf 'PASS %s east-west gateway %s has external IP %s\n' "${cluster}" "${svc_name}" "${ip}"
 }
 
 trap cleanup EXIT
