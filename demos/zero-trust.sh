@@ -18,6 +18,7 @@ PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/tmp/mesh-loop-playwright-
 NPM_CONFIG_CACHE="${NPM_CONFIG_CACHE:-/tmp/mesh-loop-npm-cache}"
 CURL_POD="phase09-curl"
 APPROVED_POLICY_PATH="mesh-policies/east/pricing/from-checkout.yaml"
+APPROVED_POLICY_PATH_WEST="mesh-policies/west/pricing/from-checkout.yaml"
 DENIED_POLICY_PATH="mesh-policies/east/pricing/from-inventory.yaml"
 PRICING_URL="http://pricing.pricing.svc.cluster.local:8080/whoami"
 export PLAYWRIGHT_BROWSERS_PATH
@@ -35,6 +36,7 @@ cleanup() {
   kubectl --context kind-east -n checkout delete pod "${CURL_POD}" \
     --ignore-not-found=true --wait=false >/dev/null 2>&1 || true
   rm -f "${portal_web_pf_log:-}" "${gitea_pf_log:-}" "${curl_output:-}" "${gitea_response:-}"
+  rm -rf "${portal_web_build_dir:-}" "${playwright_output_dir:-}"
 }
 
 pass() {
@@ -85,30 +87,34 @@ wait_for_http() {
 
 wait_for_policy_present() {
   local policy="$1"
+  local cluster="${2:-east}"
+  local context="kind-${cluster}"
 
   for _ in {1..90}; do
-    if kubectl --context kind-east -n pricing get authorizationpolicy "${policy}" \
+    if kubectl --context "${context}" -n pricing get authorizationpolicy "${policy}" \
       >/dev/null 2>&1; then
-      pass "AuthorizationPolicy ${policy} is applied in east/pricing"
+      pass "AuthorizationPolicy ${policy} is applied in ${cluster}/pricing"
       return 0
     fi
     sleep 2
   done
-  fail "AuthorizationPolicy ${policy} was not applied in east/pricing"
+  fail "AuthorizationPolicy ${policy} was not applied in ${cluster}/pricing"
 }
 
 wait_for_policy_absent() {
   local policy="$1"
+  local cluster="${2:-east}"
+  local context="kind-${cluster}"
 
   for _ in {1..90}; do
-    if ! kubectl --context kind-east -n pricing get authorizationpolicy "${policy}" \
+    if ! kubectl --context "${context}" -n pricing get authorizationpolicy "${policy}" \
       >/dev/null 2>&1; then
-      pass "AuthorizationPolicy ${policy} is absent from east/pricing"
+      pass "AuthorizationPolicy ${policy} is absent from ${cluster}/pricing"
       return 0
     fi
     sleep 2
   done
-  fail "AuthorizationPolicy ${policy} still exists in east/pricing"
+  fail "AuthorizationPolicy ${policy} still exists in ${cluster}/pricing"
 }
 
 ensure_curl_pod() {
@@ -242,8 +248,14 @@ trap cleanup EXIT
 curl_output="$(mktemp -t mesh-loop-phase09-curl.XXXXXX)"
 gitea_response="$(mktemp -t mesh-loop-phase09-gitea.XXXXXX.json)"
 
-npm --prefix portal/web ci
-npm --prefix portal/web run build
+if [[ ! -d portal/web/node_modules ]]; then
+  npm --prefix portal/web ci
+fi
+portal_web_build_dir="$(mktemp -d -t mesh-loop-phase09-web-build.XXXXXX)"
+npm --prefix portal/web run build -- \
+  --configLoader runner \
+  --outDir "${portal_web_build_dir}" \
+  --emptyOutDir true
 pass "portal web dependencies install and build"
 
 if make up; then
@@ -257,6 +269,7 @@ wait_for_app portal-web
 wait_for_app app-east-checkout
 wait_for_app app-east-pricing
 wait_for_app mesh-policy-east-pricing
+wait_for_app mesh-policy-west-pricing
 kubectl --context kind-mgmt -n portal rollout status deployment/portal-web --timeout=180s
 kubectl --context kind-mgmt -n portal rollout status deployment/portal-api --timeout=180s
 kubectl --context kind-east -n pricing rollout status deployment/pricing --timeout=180s
@@ -287,16 +300,22 @@ gitea_pf_pid="$(start_gitea_port_forward "${gitea_pf_log}")"
 wait_for_gitea_http
 pass "Gitea is reachable through port-forward"
 
-wait_for_policy_present default-deny
-wait_for_policy_absent from-checkout
+wait_for_policy_present default-deny east
+wait_for_policy_present default-deny west
+wait_for_policy_absent from-checkout east
+wait_for_policy_absent from-checkout west
 assert_gitea_file_absent "${APPROVED_POLICY_PATH}"
+assert_gitea_file_absent "${APPROVED_POLICY_PATH_WEST}"
 
 ensure_curl_pod
 wait_for_pricing_denied "checkout namespace is denied by default before approval"
 
 npm --prefix portal/web exec -- playwright install chromium
+playwright_output_dir="$(mktemp -d -t mesh-loop-phase09-playwright.XXXXXX)"
 if PORTAL_BASE_URL="${PORTAL_WEB_URL}" npm --prefix portal/web run test:e2e -- \
-  tests/e2e/access-request.spec.ts --project=chromium; then
+  tests/e2e/access-request.spec.ts \
+  --project=chromium \
+  --output "${playwright_output_dir}"; then
   pass "browser submitted and approved checkout to pricing access"
 else
   fail "browser could not submit and approve checkout to pricing access"
@@ -308,7 +327,9 @@ pricing_id="$(app_id "${apps_json}" pricing east)"
 inventory_id="$(app_id "${apps_json}" inventory east)"
 
 assert_gitea_file_present "${APPROVED_POLICY_PATH}"
-wait_for_policy_present from-checkout
+assert_gitea_file_present "${APPROVED_POLICY_PATH_WEST}"
+wait_for_policy_present from-checkout east
+wait_for_policy_present from-checkout west
 wait_for_pricing_allowed
 
 deny_payload='{"caller_app_id":'"${inventory_id}"',"callee_app_id":'"${pricing_id}"',"port":8080,"path":"/whoami","justification":"Phase 9 deny path"}'
@@ -333,7 +354,9 @@ else
   fail "portal revoke returned status ${revoke_status}"
 fi
 assert_gitea_file_absent "${APPROVED_POLICY_PATH}"
-wait_for_policy_absent from-checkout
+assert_gitea_file_absent "${APPROVED_POLICY_PATH_WEST}"
+wait_for_policy_absent from-checkout east
+wait_for_policy_absent from-checkout west
 wait_for_pricing_denied "checkout namespace is denied again after revoke"
 
 pass "phase09 zero-trust access-request demo"

@@ -154,6 +154,70 @@ ensure_eastwest_gateway_ready() {
   die "${cluster} east-west gateway did not become Programmed with a LoadBalancer IP"
 }
 
+pricing_waypoint_service_name() {
+  local cluster="$1"
+  local context
+  local svc_name
+
+  context="$(kind_context "${cluster}")"
+  svc_name="$(
+    kubectl --context "${context}" -n pricing get service \
+      -l gateway.networking.k8s.io/gateway-name=pricing-waypoint \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+  )"
+  if [[ -z "${svc_name}" ]]; then
+    svc_name="pricing-waypoint"
+  fi
+  printf '%s\n' "${svc_name}"
+}
+
+ensure_pricing_waypoint_ready() {
+  local cluster="$1"
+  local context
+  local svc_name
+  local programmed
+
+  context="$(kind_context "${cluster}")"
+
+  for attempt in {1..120}; do
+    if ! kubectl --context "${context}" -n pricing get gateway pricing-waypoint \
+      >/dev/null 2>&1; then
+      sleep 2
+      continue
+    fi
+
+    if (( attempt == 1 || attempt % 15 == 0 )); then
+      kubectl --context "${context}" -n pricing annotate gateway pricing-waypoint \
+        "mesh-loop.dev/reconcile-at=$(date +%s)" --overwrite >/dev/null 2>&1 || true
+    fi
+
+    svc_name="$(pricing_waypoint_service_name "${cluster}")"
+    programmed="$(
+      kubectl --context "${context}" -n pricing get gateway pricing-waypoint \
+        -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null || true
+    )"
+
+    if [[ "${programmed}" == "True" ]] &&
+      kubectl --context "${context}" -n pricing get service "${svc_name}" >/dev/null 2>&1 &&
+      kubectl --context "${context}" -n pricing get serviceaccount pricing-waypoint >/dev/null 2>&1; then
+      kubectl --context "${context}" -n pricing label service "${svc_name}" \
+        istio.io/global=true --overwrite >/dev/null
+      kubectl --context "${context}" -n pricing rollout status deployment \
+        -l gateway.networking.k8s.io/gateway-name=pricing-waypoint \
+        --timeout=180s >/dev/null
+      kubectl --context "${context}" -n pricing annotate gateway pricing-waypoint \
+        mesh-loop.dev/reconcile-at- >/dev/null 2>&1 || true
+      log "${cluster} pricing waypoint is ready"
+      return 0
+    fi
+
+    sleep 2
+  done
+
+  kubectl --context "${context}" -n pricing get gateway,svc,deploy,pod,sa || true
+  die "${cluster} pricing waypoint did not become Programmed"
+}
+
 kind_cluster_exists() {
   local cluster="$1"
   kind get clusters 2>/dev/null | grep -Fxq "${cluster}"

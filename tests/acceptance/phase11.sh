@@ -48,13 +48,13 @@ assert_scene_zero() {
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
       sort | tr '\n' ' '
   )"
-  [[ "${policies}" == "default-deny " ]] || fail "unexpected east pricing policies: ${policies}"
+  [[ "${policies}" == "allow-pricing-waypoint default-deny waypoint-default-deny " ]] || fail "unexpected east pricing policies: ${policies}"
   policies="$(
     kubectl --context kind-west -n pricing get authorizationpolicy \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
       sort | tr '\n' ' '
   )"
-  [[ "${policies}" == "default-deny " ]] || fail "unexpected west pricing policies: ${policies}"
+  [[ "${policies}" == "allow-pricing-waypoint default-deny waypoint-default-deny " ]] || fail "unexpected west pricing policies: ${policies}"
   pass "pricing policies are scene zero"
 }
 

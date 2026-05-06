@@ -6,6 +6,9 @@ __pycache__/
 .ruff_cache/
 infra/metallb/generated/
 infra/certs/work/
+gitops/platform/certs/**/*.yaml
+gitops/platform/*/cacerts/cacerts.yaml
+gitops/platform/*/remote-secrets/*.yaml
 portal/api/.venv/
 portal/api/portal.db
 portal/web/dist/

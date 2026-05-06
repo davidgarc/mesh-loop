@@ -1,6 +1,25 @@
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
+  name: istio-waypoints
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+spec:
+  namespaceSelector:
+    matchNames:
+      - pricing
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-class-name: istio-waypoint
+  podMetricsEndpoints:
+    - port: metrics
+      path: /stats/prometheus
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
   name: istio-ztunnel
   namespace: observability
   labels:

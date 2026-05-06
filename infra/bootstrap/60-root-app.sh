@@ -16,6 +16,31 @@ refresh_mesh_loop_apps() {
     --overwrite >/dev/null || true
 }
 
+wait_for_argocd_app() {
+  local app="$1"
+  local sync_status=""
+  local health_status=""
+
+  for attempt in {1..240}; do
+    sync_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application "${app}" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
+    health_status="$(kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application "${app}" -o jsonpath='{.status.health.status}' 2>/dev/null || true)"
+
+    if [[ "${sync_status}" == "Synced" && "${health_status}" == "Healthy" ]]; then
+      log "Argo CD app ${app} is Synced and Healthy"
+      return 0
+    fi
+
+    if (( attempt % 30 == 0 )); then
+      refresh_mesh_loop_apps
+    fi
+
+    sleep 2
+  done
+
+  kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" describe application "${app}" || true
+  die "Argo CD app ${app} did not become Synced and Healthy; sync=${sync_status:-unset} health=${health_status:-unset}"
+}
+
 kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" wait \
   --for=condition=Available \
   deployment/argocd-server \
@@ -53,6 +78,10 @@ if [[ "${root_ready}" != "1" ]]; then
 fi
 
 for cluster in east west; do
+  wait_for_argocd_app "platform-${cluster}"
+  wait_for_argocd_app "${cluster}-eastwest-gateway"
   export_kind_kubeconfig "${cluster}"
   ensure_eastwest_gateway_ready "${cluster}"
+  ensure_pricing_waypoint_ready "${cluster}"
+  wait_for_argocd_app "app-${cluster}-pricing"
 done

@@ -23,8 +23,7 @@ define run_logged
 	  set -o pipefail; \
 	  { $(1); } 2>&1 \
 	    | tee "$$log" \
-	    | grep --line-buffered -E '^\[mesh-loop\]|^(error|Error|ERROR|FAIL|fatal)|exit status' \
-	    || true; \
+	    | grep --line-buffered -E '^\[mesh-loop\]|^(error|Error|ERROR|FAIL|fatal)|exit status'; \
 	  status=$${PIPESTATUS[0]}; \
 	fi; \
 	exit "$$status"
@@ -89,7 +88,7 @@ demo-call-trace: ## Show repeated /whoami results from checkout.
 	$(call run_logged,bash demos/failover.sh trace)
 
 smoke: ## Run smoke tests.
-	$(not_implemented)
+	@tests/smoke.sh
 
 acceptance-phase00: ## Run Phase 0 acceptance checks.
 	@tests/acceptance/phase00.sh

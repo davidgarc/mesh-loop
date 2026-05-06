@@ -97,7 +97,7 @@ wait_for_scene_zero() {
   unexpected_policies="$(
     kubectl --context kind-east -n pricing get authorizationpolicy \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
-      grep -Ev '^default-deny$' || true
+      grep -Ev '^(default-deny|allow-pricing-waypoint|waypoint-default-deny)$' || true
   )"
   if [[ -n "${unexpected_policies}" ]]; then
     printf '%s\n' "${unexpected_policies}" >&2
@@ -107,7 +107,7 @@ wait_for_scene_zero() {
   unexpected_policies="$(
     kubectl --context kind-west -n pricing get authorizationpolicy \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
-      grep -Ev '^default-deny$' || true
+      grep -Ev '^(default-deny|allow-pricing-waypoint|waypoint-default-deny)$' || true
   )"
   if [[ -n "${unexpected_policies}" ]]; then
     printf '%s\n' "${unexpected_policies}" >&2
@@ -126,5 +126,7 @@ refresh_argocd
 reset_portal_db
 refresh_argocd
 wait_for_scene_zero
+ensure_pricing_waypoint_ready east
+ensure_pricing_waypoint_ready west
 
 log "Demo state reset complete"

@@ -124,11 +124,14 @@ then expand its tree (click the app, *App Details* → *Resource Tree*).
 The graph has these edges:
 - `traffic-gen → checkout`
 - `checkout → inventory` (and an edge to `inventory@west`)
+- `checkout → pricing` rendered **red** (100% 4xx)
 
-There is **no `checkout → pricing` edge**, even though checkout has been
-trying to call pricing the whole time. The L4 ztunnel is dropping those
-connections under a scene-zero `default-deny` `AuthorizationPolicy`. **The
-absence of the edge is the security boundary.**
+The red edge is the security boundary: checkout has been trying to call
+pricing the whole time, and every request is being rejected. The pricing
+service is fronted by an ambient **waypoint**, and a scene-zero
+`waypoint-default-deny` `AuthorizationPolicy` causes the waypoint to return
+**HTTP 403 (`RBAC: access denied`)** for any caller that hasn't been
+approved.
 
 **Optional terminal proof** (open a side terminal):
 
@@ -137,15 +140,29 @@ kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
   curl -s http://checkout.checkout.svc:8080/checkout | python3 -m json.tool
 ```
 
-The `pricing` entry shows `error: ... connection reset by peer`. The
-`inventory` entry shows `status: 200`.
+The `pricing` entry shows `"status": 403` (and a body parse error, because
+the response body is the literal string `RBAC: access denied`, not JSON).
+The `inventory` entry shows `status: 200`.
+
+**Demo-running note — call this out if asked, otherwise keep it tight:**
+> The reason we *see* the red edge at all is because pricing is behind an
+> L7 waypoint, so the waypoint sees the HTTP request, denies it, and emits
+> a request metric with `response_code="403"` that Kiali graphs. **If
+> pricing were ambient L4 only (ztunnel and nothing else), the ztunnel
+> would TCP-reset the connection before any HTTP exchange, no L7 metric
+> would be emitted, and Kiali would show no edge at all** — the original
+> "absence of the edge is the security boundary" framing. We picked the
+> waypoint design here because Scene 5's deliberate-canary beat needs L7
+> enforcement; the trade-off is that the deny is now visible as a 403/red
+> edge instead of an invisible L4 RST.
 
 **What to say:**
 > "Zero trust is the default state. checkout is *in* the mesh, with workload
 > identity, mTLS, the lot. But it cannot reach pricing because no one has
-> approved that edge. The ztunnel rejects the connection at L4 — no app
-> code, no firewall rules, no NetworkPolicy. **In Kiali, that denial shows
-> up as the absence of an edge.** Now let's grant it."
+> approved that edge. **In Kiali, that denial shows up as a red edge —
+> 100% RBAC errors at the pricing waypoint.** No app code, no firewall
+> rules, no NetworkPolicy — just an `AuthorizationPolicy` and a workload
+> identity. Now let's grant it."
 
 ---
 
@@ -176,7 +193,9 @@ The `pricing` entry shows `error: ... connection reset by peer`. The
 
 8. Search `mesh-policy-east-pricing` and click it. The tree refreshes —
    you'll see a new `AuthorizationPolicy` resource child appear, briefly
-   `OutOfSync`, then `Synced`.
+   `OutOfSync`, then `Synced`. Repeat with `mesh-policy-west-pricing`:
+   the **same** `from-checkout` policy lands there too. One approval, two
+   clusters.
 
 **Switch to the Kiali tab.**
 
@@ -192,12 +211,29 @@ kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
 ```
 
 The `pricing` entry now shows `status: 200` and a `cluster` field (east or
-west, depending on which copy answered).
+west, depending on which copy answered). **All** of the responses are 200 —
+no 403s, no 503s — because the approval was mirrored to the west cluster
+too (more on this below).
+
+**Demo-running note — call this out if the audience asks "but pricing
+runs in two clusters?":**
+> Pricing is a global service (`istio.io/global=true` on both Service
+> copies), so the east waypoint load-balances `checkout → pricing` across
+> east and west endpoints. The portal noticed pricing has rows in both
+> clusters' app catalog and committed `from-checkout.yaml` to *both*
+> `mesh-policies/east/pricing/` and `mesh-policies/west/pricing/` in a
+> single approval. If we'd only written the east policy, ~50% of requests
+> would land on the west pricing pod, get denied at west's waypoint, and
+> come back as 503s. The mirroring is what makes Scene 5 (failover) and
+> Scene 5 Beat 3 (deliberate canary) work without a second approval.
 
 **What to say:**
 > "The pricing owner approved the request. The portal committed a tight
-> `AuthorizationPolicy` to Git — caller principal, callee port, that's it.
-> Argo CD reconciled it into the workload cluster. **The exact same caller
+> waypoint-scoped `AuthorizationPolicy` to Git for caller identity, plus the
+> ztunnel companion policy that keeps the port gate at the workload layer
+> — and because pricing is a global service, it committed those policies
+> to *every* cluster pricing runs in. One click, fleet-wide reconcile.
+> Argo CD picked it up in both clusters. **The exact same caller
 > traffic that was being denied is now allowed, and you watched the new
 > edge appear on the Kiali graph in front of you.** Deny and Revoke walk
 > back through the same loop."
@@ -208,9 +244,21 @@ west, depending on which copy answered).
 
 ---
 
-## Scene 5 — Service Discovery Doesn't Care Where Things Live (~90 s)
+## Scene 5 — Traffic Is The Mesh's Job (and Yours When You Want It) (~3 min)
 
-**Tab to use:** terminal, then Kiali.
+**Tabs to use:** terminal, Kiali, Argo CD.
+
+Three beats that build on each other — auto, resilient, deliberate. If
+you're tight on time, drop Beat 3; the runbook covers it.
+
+> **One-time vocabulary** (call this out once, here, then never again):
+> the `pricing` namespace publishes **three** Service VIPs in each
+> cluster: `pricing` (the global front door — what every caller uses),
+> `pricing-east`, and `pricing-west` (per-cluster addresses for the same
+> pods). Beats 1 and 2 only use `pricing`. Beat 3 uses the per-cluster
+> names so an operator can address each cluster individually.
+
+### Beat 1 — Auto distribution (~45 s)
 
 **Run in terminal:**
 
@@ -218,14 +266,38 @@ west, depending on which copy answered).
 make demo-call-trace
 ```
 
-Output ends with a count line: "30 calls — east: N, west: M". Both numbers
-should be > 0.
+The Make target only forwards `[mesh-loop]` lines to your terminal — the
+per-call detail goes to `.logs/demo-call-trace-*.log`. The summary you
+care about appears on stdout as a single line:
 
-**What to say (pointing at the count):**
+```
+[mesh-loop] global-discovery trace: 30 calls — east: 13, west: 17, other: 0, failures: 0 (success_rate=100.00%)
+```
+
+Both `east` and `west` should be > 0 and `failures` should be 0. (If you
+want to watch every call scroll by live, run
+`MESH_LOOP_VERBOSE=1 make demo-call-trace` or `bash demos/failover.sh trace`
+directly.)
+
+**Switch to Kiali** with the namespace filter on
+`checkout, pricing, inventory, traffic-gen` and both clusters selected.
+You should see:
+
+- `traffic-gen → checkout` (east) — green.
+- `checkout → pricing` rendered as **two edges**: one to `pricing`
+  in east, one to `pricing` in west. Both green; traffic split roughly
+  50/50.
+- `checkout → inventory` in east, plus the cross-cluster inventory edge
+  to west.
+
+**What to say (pointing at the count and at Kiali):**
 > "Same DNS name, `pricing.pricing.svc.cluster.local`. Some answers came
-> from east, some came from west. The mesh decided per-request, based on
-> locality and load. The caller doesn't know or care which physical cluster
-> served them."
+> from east, some came from west. **Kiali shows two edges — same caller,
+> two destination clusters, both green.** The mesh decided per-request,
+> based on locality and load. The caller doesn't know or care which
+> physical cluster served them."
+
+### Beat 2 — Resilience (~60 s)
 
 **Then run:**
 
@@ -233,18 +305,20 @@ should be > 0.
 make demo-failover
 ```
 
-While it runs (~30 s), switch to **Kiali**. The pricing workload on east
-scales to zero. The `checkout → pricing` edge stays present because traffic
-is now resolving exclusively to the west copy via the east-west gateway.
-The script's success rate stays ≥ 99%.
+While it runs (~30 s), keep **Kiali** open. The east copy of pricing
+scales to zero through GitOps. In Kiali, the east `pricing` node loses
+its edge from `checkout` (no replicas left to receive traffic), the
+**west** edge stays green, and `checkout → pricing` stays present
+overall. The script's success rate stays ≥ 99%.
 
-**Bonus visual** for the east-west gateway:
+**Bonus visual — the gateway carrying the cross-cluster traffic:**
 
 ```sh
-kubectl --context kind-east -n istio-system get gateway istio-eastwestgateway
+kubectl --context kind-west -n istio-system get gateway istio-eastwestgateway
 ```
 
-(Shows `PROGRAMMED: True`, address `10.202.255.201`.)
+(Shows `PROGRAMMED: True`, address `10.203.255.200`. This is the gateway
+ingesting east waypoint traffic on west's side during the failover.)
 
 **What to say:**
 > "When east pricing went away through GitOps, checkout kept calling pricing
@@ -252,44 +326,53 @@ kubectl --context kind-east -n istio-system get gateway istio-eastwestgateway
 > you saw on the Kiali edge flowed through that single east-west gateway.**
 > No DNS change, no caller code change, no manual failover."
 
----
+### Beat 3 — Deliberate canary (~60 s, optional)
 
-## Scene 6 — Traffic Is A Control Plane, Not A Config File (~60 s)
+So far the mesh has been choosing. Sometimes you want to choose for it —
+a regional regulation pinning traffic to one coast, a canary, a
+blue/green cutover.
 
-**Tabs to use:** Argo CD (to show the GitOps loop), Grafana (Mesh Loop /
-Cross-cluster Traffic), terminal.
+**Open the Argo CD tab** and search `mesh-policy-east-pricing`. Note the
+tree as it stands.
 
-**Run in terminal, one at a time:**
+**Then run in terminal:**
 
 ```sh
-make demo-shift-90-10
-make demo-shift-50-50
 make demo-shift-0-100
 ```
 
-Each command commits an `HTTPRoute` manifest to runtime Git. **Switch to the
-Argo CD tab** between commands and search `mesh-policy-east-pricing`.
-You'll see the new `HTTPRoute` resource appear and reconcile within ~10 s.
+This commits a single `HTTPRoute` manifest to runtime Git pinning pricing
+weights to `0/100` east/west. The route parents the global `pricing`
+Service and routes weighted backends to `pricing-east` (weight=0) and
+`pricing-west` (weight=100) — the per-cluster Services we named in the
+intro. The waypoint enforces those weights at L7.
 
-> **Honesty caveat:** the Scene 6 visual punch-line — east/west request
-> share moving in real time on Grafana — needs an Istio L7 *waypoint* to
-> enforce the weights. This stack runs ambient L4 only (no waypoints), so
-> the manifest is committed and reconciled cleanly, but the data-plane
-> doesn't honor the weights. Grafana's "TCP connections by destination
-> cluster" panel still moves (because the weighted manifest also installs
-> a destination-cluster preference) but won't show clean 90/10 splits.
-> A waypoint deployment is queued as Phase 12 work; until then, frame
-> Scene 6 as the **GitOps half** of the story (the manifest, the audit
-> trail, Argo CD reconciling), and reference Scene 5's failover as proof
-> the data plane *does* respond to GitOps changes.
+**Switch to Argo CD** while it reconciles (~10 s). You'll see the new
+`HTTPRoute` resource child appear under both `mesh-policy-east-pricing`
+and `mesh-policy-west-pricing`, briefly `OutOfSync`, then `Synced`.
 
-**What to say:**
-> "These weights are committed to the same GitOps tree, reconciled by Argo
-> CD. **Blue/green, canary, region migration — they're all the same primitive
-> in this platform: an `HTTPRoute` weight in Git.** Same audit trail, same
-> revert mechanism, same approval workflow. The data-plane primitive
-> behind the curtain is an L7 waypoint, which is a one-line policy add
-> we'll show in a follow-up."
+The terminal output finishes with the same `[mesh-loop]` summary line
+format as Beat 1, this time showing **all-west, no east**:
+
+```
+[mesh-loop] traffic-shift 0/100 result: 80 calls — east: 0, west: 80, other: 0, failures: 0
+```
+
+**What to say (pointing at the Argo CD diff, then the terminal):**
+> "One file in Git. Argo CD reconciled it. The waypoint is now enforcing
+> 0/100 east/west — **the exact same caller, the exact same DNS name,
+> deliberately steered.** Blue/green, canary, regional cutover — they're
+> the same primitive: an `HTTPRoute` weight in Git. Same audit trail,
+> same approval workflow, same revert path."
+
+> **If you want to bring it back to a balanced mix on stage**, run
+> `make demo-shift-50-50`. It re-commits the route at 50/50 and the
+> Kiali edges return to balanced.
+
+**Closer for the whole scene:**
+> "Auto by default. Resilient when reality misbehaves. Deliberate when
+> you have a reason. Same caller, same DNS, same `HTTPRoute` primitive —
+> three operating modes of one platform."
 
 ---
 
@@ -324,6 +407,12 @@ make resume
 
 Print this and tape it to the side of your screen.
 
+**Scene 5 beats in order:**
+
+1. `make demo-call-trace` — auto distribution.
+2. `make demo-failover` — resilience.
+3. `make demo-shift-0-100` — deliberate canary (optional). Bring back with `make demo-shift-50-50`.
+
 | If this happens | Do this |
 | --- | --- |
 | You scrolled past the password | `make creds` |
@@ -333,3 +422,4 @@ Print this and tape it to the side of your screen.
 | The wrong scene state on the second demo | `make reset-demo` |
 | Something fully wedged | `make down && make up && make demo` (~5 min cold) |
 | The audience asks "what is `traffic-gen`?" | "Synthetic load source so the mesh is never quiet — production would have real users." |
+| The audience asks "why three pricing Services?" | "`pricing` is the global front door, `pricing-east` / `pricing-west` are per-cluster handles for canaries. Beats 1–2 use the global one, Beat 3 uses the per-cluster ones." |

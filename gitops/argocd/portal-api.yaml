@@ -18,5 +18,8 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: mesh-loop
     syncOptions:
       - CreateNamespace=true

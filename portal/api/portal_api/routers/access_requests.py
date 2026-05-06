@@ -81,23 +81,28 @@ def approve_access_request(
         )
 
     caller, callee = _get_request_apps(session, request)
-    policy_path = mesh_policy_git_path(caller, callee)
+    callee_targets = _callee_targets(session, callee)
     comment = payload.comment.strip() or "Approved through mesh-loop portal"
-    policy = render_authorization_policy(
-        request_id=request.id,
-        caller=caller,
-        callee=callee,
-        port=request.port,
-        path=request.path,
-        decision_comment=comment,
-    )
+    gitea = GiteaClient(settings)
 
     try:
-        GiteaClient(settings).upsert_file(
-            path=policy_path,
-            text=policy,
-            message=f"phase-9: approve access request {request.id}",
-        )
+        for target in callee_targets:
+            policy = render_authorization_policy(
+                request_id=request.id,
+                caller=caller,
+                callee=target,
+                port=request.port,
+                path=request.path,
+                decision_comment=comment,
+            )
+            gitea.upsert_file(
+                path=mesh_policy_git_path(caller, target),
+                text=policy,
+                message=(
+                    f"phase-9: approve access request {request.id}"
+                    f" ({target.name} on {target.cluster})"
+                ),
+            )
     except GiteaClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -105,7 +110,7 @@ def approve_access_request(
     request.decision_comment = comment
     session.commit()
     session.refresh(request)
-    _refresh_mesh_policy_application(callee)
+    _refresh_mesh_policy_applications(callee_targets)
     return request
 
 
@@ -150,14 +155,19 @@ def revoke_access_request(
         )
 
     caller, callee = _get_request_apps(session, request)
-    policy_path = mesh_policy_git_path(caller, callee)
+    callee_targets = _callee_targets(session, callee)
     comment = payload.comment.strip() or "Revoked through mesh-loop portal"
+    gitea = GiteaClient(settings)
 
     try:
-        GiteaClient(settings).delete_file(
-            path=policy_path,
-            message=f"phase-9: revoke access request {request.id}",
-        )
+        for target in callee_targets:
+            gitea.delete_file(
+                path=mesh_policy_git_path(caller, target),
+                message=(
+                    f"phase-9: revoke access request {request.id}"
+                    f" ({target.name} on {target.cluster})"
+                ),
+            )
     except GiteaClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -165,7 +175,7 @@ def revoke_access_request(
     request.decision_comment = comment
     session.commit()
     session.refresh(request)
-    _refresh_mesh_policy_application(callee)
+    _refresh_mesh_policy_applications(callee_targets)
     return request
 
 
@@ -187,10 +197,28 @@ def _get_request_apps(
     return caller, callee
 
 
-def _refresh_mesh_policy_application(callee: AppModel) -> None:
+def _callee_targets(session: Session, callee: AppModel) -> list[AppModel]:
+    """All AppModel rows for the same logical service (same name + namespace).
+
+    Mirrors the access-request decision across every cluster the callee runs in,
+    so a single approval grants the caller through the global service rather
+    than only the cluster the requester happened to pick in the UI.
+    """
+    targets = list(
+        session.scalars(
+            select(AppModel)
+            .where(AppModel.name == callee.name, AppModel.namespace == callee.namespace)
+            .order_by(AppModel.cluster)
+        ).all()
+    )
+    return targets or [callee]
+
+
+def _refresh_mesh_policy_applications(targets: list[AppModel]) -> None:
     try:
         client = InClusterKubernetesClient()
         client.request_applicationset_refresh("mesh-loop-policies")
-        client.request_application_refresh(f"mesh-policy-{callee.cluster}-{callee.name}")
+        for target in targets:
+            client.request_application_refresh(f"mesh-policy-{target.cluster}-{target.name}")
     except KubernetesClientError:
         pass

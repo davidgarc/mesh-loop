@@ -20,7 +20,8 @@ directories.
 
 Baseline default-deny policies live in the same tree for `pricing` so the demo
 can prove traffic is blocked before approval and blocked again after
-revocation.
+revocation. The ztunnel layer admits only the pricing waypoint to pricing pods;
+the waypoint layer denies unmatched callers to the `pricing` Service.
 
 ## Consequences
 
@@ -28,5 +29,6 @@ revocation.
   direct Kubernetes writes.
 - Rerunning `make up` force-seeds the runtime Git repo from local `gitops/`,
   removing stale generated grants from prior demos.
-- Current grants enforce ambient L4 identity and port. Requested HTTP path is
-  captured as metadata until a waypoint/L7 policy layer is added.
+- Current pricing grants enforce caller identity at the pricing Service waypoint
+  and keep caller-plus-port enforcement in the ztunnel companion policy. The
+  requested HTTP path is captured as metadata.

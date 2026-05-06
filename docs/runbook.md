@@ -142,8 +142,8 @@
 ## Phase 10 Checks
 
 - `make acceptance-phase10` runs `make demo-failover`, verifies the Phase 10
-  Grafana dashboard ConfigMaps in both workload clusters, and applies all three
-  traffic-shift presets.
+  Grafana dashboard ConfigMaps in both workload clusters, and verifies all
+  three traffic-shift presets against live checkout-to-pricing traffic.
 - `make demo-failover` approves checkout-to-pricing access for both east and
   west through the portal API, starts a fresh curl pod in `east/checkout`,
   commits `east/pricing` replicas to zero in runtime Gitea, and requires the
@@ -153,8 +153,10 @@
   prints repeated `/whoami` responses by cluster and pod.
 - `make demo-shift-90-10`, `make demo-shift-50-50`, and
   `make demo-shift-0-100` commit `90-traffic-shift.yaml` to runtime Gitea under
-  `mesh-policies/<cluster>/pricing/`, refresh the relevant policy app, and wait
-  for the `pricing-traffic-shift` ConfigMap to reconcile in each cluster.
+  `mesh-policies/<cluster>/pricing/`, refresh the relevant policy app, wait for
+  the waypoint-backed `HTTPRoute` to be accepted in each cluster, and sample
+  traffic from an east `checkout` curl pod until the observed split matches the
+  requested weights.
 - If failover returns certificate or HBONE errors after a long-lived pause,
   rerun `make demo-failover`; the script restarts ztunnel, east-west gateways,
   and pricing pods before measuring traffic so workload certificates are
@@ -162,9 +164,23 @@
 - If traffic-shift presets do not reconcile, inspect
   `kubectl --context kind-mgmt -n argocd describe application mesh-policy-east-pricing`
   and the equivalent west application.
+- If traffic-shift sampling fails with a missing checkout grant, run Scene 5 or
+  `make demo-failover` first. The sampler uses the same
+  `mesh.local/ns/checkout/sa/default` identity as checkout.
+- If pricing returns 503 from the waypoint, inspect ztunnel logs for policy
+  rejections. Scene zero should include `allow-pricing-waypoint` plus
+  `waypoint-default-deny` in each pricing policy app.
+- If Kiali shows Scene 5 Beat 3 (deliberate canary) as TCP instead of an mTLS
+  HTTP edge, treat it as a Kiali/ambient visualization limitation for HBONE
+  and waypoint traffic. Verify policy status and traffic with `HTTPRoute`
+  conditions, waypoint readiness, and the demo sample output.
 - If Grafana dashboards are absent, inspect `east-istio-podmonitors` and
   `west-istio-podmonitors`; those GitOps apps sync the whole
   `platform/<cluster>/observability` path, including dashboard ConfigMaps.
+- If Kiali or Grafana show no pricing HTTP traffic while checkout calls return
+  `status: 200`, verify `podmonitor/istio-waypoints` exists in each
+  `observability` namespace. Pricing L7 metrics are emitted by the waypoint,
+  not by the application pod.
 
 ## Phase 11 Checks
 

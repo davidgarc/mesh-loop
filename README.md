@@ -67,12 +67,17 @@ The planned lifecycle is:
   scale east `pricing` to zero, and prove a checkout curl loop stays at or
   above 99% success while responses come from west.
 - `make demo-shift-90-10`, `make demo-shift-50-50`, and
-  `make demo-shift-0-100`: commit the selected pricing `HTTPRoute` preset to
-  runtime Gitea and wait for Argo CD to reconcile it.
+  `make demo-shift-0-100`: commit the selected waypoint-backed pricing
+  `HTTPRoute` preset to runtime Gitea, wait for Argo CD to reconcile it, and
+  sample live checkout-to-pricing traffic until the observed east/west split
+  matches the requested weights.
 - `make status`: one-screen platform health: Argo CD synced/healthy counts,
   ambient namespace count and east-west gateway state per cluster, portal DB
   row counts, four demo URLs reachable, and current traffic-gen rate. Set
   `VERBOSE=1` for the full kubectl dump.
+- `make smoke`: live-stack smoke check for Argo CD health, ambient namespaces,
+  pricing waypoints, checkout reachability, and the four demo URLs. Intended to
+  run after `make up`.
 - `make pause`: stop Kind node containers while preserving cluster, Gitea,
   Argo CD, and portal state.
 - `make resume`: restart paused Kind node containers, refresh the root app,
@@ -147,7 +152,8 @@ the portal commits a caller-specific grant into that same tree.
 Phase 10 uses that same tree for demo traffic-shift presets. The
 `demo-shift-*` targets commit `90-traffic-shift.yaml` under
 `mesh-policies/<cluster>/pricing/`, then the existing mesh-policy ApplicationSet
-reconciles the `HTTPRoute` and audit ConfigMap to the workload clusters.
+reconciles the waypoint-enforced `HTTPRoute` and audit ConfigMap to the workload
+clusters.
 `demo-failover` uses runtime Git to scale east `pricing` to zero, then restores
 it to one replica in cleanup. The traffic source is a fresh debug pod in
 `east/checkout` so stale workload certificates do not affect the failover

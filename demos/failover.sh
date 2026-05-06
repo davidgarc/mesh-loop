@@ -147,24 +147,71 @@ app_id() {
   ' "${apps_json}" "${name}" "${cluster}"
 }
 
-extract_cluster() {
+extract_pricing_field() {
+  local field="$1"
+
   node -e '
+    const field = process.argv[1];
     let body = "";
     process.stdin.on("data", (chunk) => { body += chunk; });
     process.stdin.on("end", () => {
       try {
-        const parsed = JSON.parse(body);
-        process.stdout.write(parsed.cluster || "unknown");
+        const lines = body
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .reverse();
+        const json = lines.find((line) => line.startsWith("{") && line.endsWith("}") && line.includes("\"app\":\"pricing\"")) || body;
+        const parsed = JSON.parse(json);
+        process.stdout.write(parsed[field] || "unknown");
       } catch {
         process.exit(1);
       }
     });
-  '
+  ' "${field}"
+}
+
+extract_cluster() {
+  extract_pricing_field cluster
+}
+
+platform_ready() {
+  local app
+  local sync_status
+  local health_status
+  local apps=(
+    portal-api
+    app-east-checkout
+    app-east-pricing
+    app-west-pricing
+    mesh-policy-east-pricing
+    mesh-policy-west-pricing
+  )
+
+  for app in "${apps[@]}"; do
+    sync_status="$(
+      kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application "${app}" \
+        -o jsonpath='{.status.sync.status}' 2>/dev/null || true
+    )"
+    health_status="$(
+      kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application "${app}" \
+        -o jsonpath='{.status.health.status}' 2>/dev/null || true
+    )"
+    [[ "${sync_status}" == "Synced" && "${health_status}" == "Healthy" ]] || return 1
+  done
+
+  kubectl --context kind-east -n pricing get gateway pricing-waypoint >/dev/null 2>&1 || return 1
+  kubectl --context kind-west -n pricing get gateway pricing-waypoint >/dev/null 2>&1 || return 1
 }
 
 ensure_platform() {
   if [[ "${MESH_LOOP_SKIP_UP:-0}" == "1" ]]; then
     pass "platform bring-up skipped by MESH_LOOP_SKIP_UP"
+    return 0
+  fi
+
+  if platform_ready; then
+    pass "platform is already up; preserving runtime Git"
     return 0
   fi
 
@@ -268,7 +315,9 @@ ensure_grant() {
   local approve_status
 
   if kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy from-checkout \
-    >/dev/null 2>&1; then
+    >/dev/null 2>&1 &&
+    kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy from-checkout-ztunnel \
+      >/dev/null 2>&1; then
     pass "checkout to pricing in ${callee_cluster} is already approved"
     return 0
   fi
@@ -289,6 +338,7 @@ ensure_grant() {
 
   pass "portal approved checkout to pricing in ${callee_cluster}"
   wait_for_policy_present "${callee_cluster}" from-checkout
+  wait_for_policy_present "${callee_cluster}" from-checkout-ztunnel
 }
 
 rollout_eastwest_gateway() {
@@ -372,7 +422,7 @@ run_call_loop() {
       printf 'CALL %03d OK cluster=%s pod=%s\n' \
         "${i}" \
         "${cluster:-unknown}" \
-        "$(printf '%s' "${response}" | node -e 'let b=""; process.stdin.on("data", d => b += d); process.stdin.on("end", () => { try { process.stdout.write(JSON.parse(b).pod || "unknown"); } catch { process.stdout.write("unknown"); } });')"
+        "$(printf '%s' "${response}" | extract_pricing_field pod 2>/dev/null || printf 'unknown')"
     else
       failure=$((failure + 1))
       printf 'CALL %03d FAIL %s\n' "${i}" "${response//$'\n'/ }"
@@ -396,6 +446,15 @@ run_call_loop() {
     "${other_hits}" \
     "$((rate_basis_points / 100))" \
     "$((rate_basis_points % 100))"
+  log "$(printf '%s: %d calls — east: %d, west: %d, other: %d, failures: %d (success_rate=%d.%02d%%)' \
+    "${label}" \
+    "${call_count}" \
+    "${east_hits}" \
+    "${west_hits}" \
+    "${other_hits}" \
+    "${failure}" \
+    "$((rate_basis_points / 100))" \
+    "$((rate_basis_points % 100))")"
 }
 
 scale_east_pricing_to_zero() {

@@ -1,0 +1,21 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: waypoint-default-deny
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: baseline
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+    - group: ""
+      kind: Service
+      name: pricing-east
+    - group: ""
+      kind: Service
+      name: pricing-west
+  action: ALLOW
+  rules: []
