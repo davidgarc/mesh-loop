@@ -446,6 +446,15 @@ run_call_loop() {
     "${other_hits}" \
     "$((rate_basis_points / 100))" \
     "$((rate_basis_points % 100))"
+  log "$(printf '%s: %d calls — east: %d, west: %d, other: %d, failures: %d (success_rate=%d.%02d%%)' \
+    "${label}" \
+    "${call_count}" \
+    "${east_hits}" \
+    "${west_hits}" \
+    "${other_hits}" \
+    "${failure}" \
+    "$((rate_basis_points / 100))" \
+    "$((rate_basis_points % 100))")"
 }
 
 scale_east_pricing_to_zero() {

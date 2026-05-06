@@ -254,14 +254,36 @@ runs in two clusters?":**
 make demo-call-trace
 ```
 
-Output ends with a count line: "30 calls — east: N, west: M". Both numbers
-should be > 0.
+The Make target only forwards `[mesh-loop]` lines to your terminal — the
+per-call detail goes to `.logs/demo-call-trace-*.log`. The summary you
+care about appears on stdout as a single line:
 
-**What to say (pointing at the count):**
+```
+[mesh-loop] global-discovery trace: 30 calls — east: 13, west: 17, other: 0, failures: 0 (success_rate=100.00%)
+```
+
+Both `east` and `west` should be > 0 and `failures` should be 0. (If you
+want to watch every call scroll by live, run
+`MESH_LOOP_VERBOSE=1 make demo-call-trace` or `bash demos/failover.sh trace`
+directly.)
+
+**Switch to Kiali** with the namespace filter on
+`checkout, pricing, inventory, traffic-gen` and both clusters selected.
+You should see:
+
+- `traffic-gen → checkout` (east) — green.
+- `checkout → pricing` rendered as **two edges**: one to `pricing`
+  in east, one to `pricing` in west. Both green; traffic split roughly
+  50/50.
+- `checkout → inventory` in east, plus the cross-cluster inventory edge
+  to west.
+
+**What to say (pointing at the count and at Kiali):**
 > "Same DNS name, `pricing.pricing.svc.cluster.local`. Some answers came
-> from east, some came from west. The mesh decided per-request, based on
-> locality and load. The caller doesn't know or care which physical cluster
-> served them."
+> from east, some came from west. **Kiali shows two edges — same caller,
+> two destination clusters, both green.** The mesh decided per-request,
+> based on locality and load. The caller doesn't know or care which
+> physical cluster served them."
 
 **Then run:**
 
@@ -269,18 +291,20 @@ should be > 0.
 make demo-failover
 ```
 
-While it runs (~30 s), switch to **Kiali**. The pricing workload on east
-scales to zero. The `checkout → pricing` edge stays present because traffic
-is now resolving exclusively to the west copy via the east-west gateway.
-The script's success rate stays ≥ 99%.
+While it runs (~30 s), keep **Kiali** open. The east copy of pricing
+scales to zero through GitOps. In Kiali, the east `pricing` node loses
+its edge from `checkout` (no replicas left to receive traffic), the
+**west** edge stays green, and `checkout → pricing` stays present
+overall. The script's success rate stays ≥ 99%.
 
-**Bonus visual** for the east-west gateway:
+**Bonus visual — the gateway carrying the cross-cluster traffic:**
 
 ```sh
-kubectl --context kind-east -n istio-system get gateway istio-eastwestgateway
+kubectl --context kind-west -n istio-system get gateway istio-eastwestgateway
 ```
 
-(Shows `PROGRAMMED: True`, address `10.202.255.201`.)
+(Shows `PROGRAMMED: True`, address `10.203.255.200`. This is the gateway
+ingesting east waypoint traffic on west's side during the failover.)
 
 **What to say:**
 > "When east pricing went away through GitOps, checkout kept calling pricing
