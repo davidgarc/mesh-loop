@@ -170,10 +170,10 @@
 - If pricing returns 503 from the waypoint, inspect ztunnel logs for policy
   rejections. Scene zero should include `allow-pricing-waypoint` plus
   `waypoint-default-deny` in each pricing policy app.
-- If Kiali shows Scene 6 as TCP instead of an mTLS HTTP edge, treat it as a
-  Kiali/ambient visualization limitation for HBONE and waypoint traffic. Verify
-  policy status and traffic with `HTTPRoute` conditions, waypoint readiness, and
-  the demo sample output.
+- If Kiali shows Scene 5 Beat 3 (deliberate canary) as TCP instead of an mTLS
+  HTTP edge, treat it as a Kiali/ambient visualization limitation for HBONE
+  and waypoint traffic. Verify policy status and traffic with `HTTPRoute`
+  conditions, waypoint readiness, and the demo sample output.
 - If Grafana dashboards are absent, inspect `east-istio-podmonitors` and
   `west-istio-podmonitors`; those GitOps apps sync the whole
   `platform/<cluster>/observability` path, including dashboard ConfigMaps.

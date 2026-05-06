@@ -152,7 +152,7 @@ The `inventory` entry shows `status: 200`.
 > would TCP-reset the connection before any HTTP exchange, no L7 metric
 > would be emitted, and Kiali would show no edge at all** — the original
 > "absence of the edge is the security boundary" framing. We picked the
-> waypoint design here because Scene 6's traffic-shift weights need L7
+> waypoint design here because Scene 5's deliberate-canary beat needs L7
 > enforcement; the trade-off is that the deny is now visible as a 403/red
 > edge instead of an invisible L4 RST.
 
@@ -225,7 +225,7 @@ runs in two clusters?":**
 > single approval. If we'd only written the east policy, ~50% of requests
 > would land on the west pricing pod, get denied at west's waypoint, and
 > come back as 503s. The mirroring is what makes Scene 5 (failover) and
-> Scene 6 (traffic-shift) work without a second approval.
+> Scene 5 Beat 3 (deliberate canary) work without a second approval.
 
 **What to say:**
 > "The pricing owner approved the request. The portal committed a tight
@@ -244,9 +244,21 @@ runs in two clusters?":**
 
 ---
 
-## Scene 5 — Service Discovery Doesn't Care Where Things Live (~90 s)
+## Scene 5 — Traffic Is The Mesh's Job (and Yours When You Want It) (~3 min)
 
-**Tab to use:** terminal, then Kiali.
+**Tabs to use:** terminal, Kiali, Argo CD.
+
+Three beats that build on each other — auto, resilient, deliberate. If
+you're tight on time, drop Beat 3; the runbook covers it.
+
+> **One-time vocabulary** (call this out once, here, then never again):
+> the `pricing` namespace publishes **three** Service VIPs in each
+> cluster: `pricing` (the global front door — what every caller uses),
+> `pricing-east`, and `pricing-west` (per-cluster addresses for the same
+> pods). Beats 1 and 2 only use `pricing`. Beat 3 uses the per-cluster
+> names so an operator can address each cluster individually.
+
+### Beat 1 — Auto distribution (~45 s)
 
 **Run in terminal:**
 
@@ -285,6 +297,8 @@ You should see:
 > based on locality and load. The caller doesn't know or care which
 > physical cluster served them."
 
+### Beat 2 — Resilience (~60 s)
+
 **Then run:**
 
 ```sh
@@ -312,35 +326,53 @@ ingesting east waypoint traffic on west's side during the failover.)
 > you saw on the Kiali edge flowed through that single east-west gateway.**
 > No DNS change, no caller code change, no manual failover."
 
----
+### Beat 3 — Deliberate canary (~60 s, optional)
 
-## Scene 6 — Traffic Is A Control Plane, Not A Config File (~60 s)
+So far the mesh has been choosing. Sometimes you want to choose for it —
+a regional regulation pinning traffic to one coast, a canary, a
+blue/green cutover.
 
-**Tabs to use:** Argo CD (to show the GitOps loop), Grafana (Mesh Loop /
-Cross-cluster Traffic), terminal.
+**Open the Argo CD tab** and search `mesh-policy-east-pricing`. Note the
+tree as it stands.
 
-**Run in terminal, one at a time:**
+**Then run in terminal:**
 
 ```sh
-make demo-shift-90-10
-make demo-shift-50-50
 make demo-shift-0-100
 ```
 
-Each command commits an `HTTPRoute` manifest to runtime Git. **Switch to the
-Argo CD tab** between commands and search `mesh-policy-east-pricing`.
-You'll see the new `HTTPRoute` resource appear and reconcile within ~10 s.
-The pricing service is enrolled to an Istio ambient waypoint, so the route's
-weighted `pricing-east` and `pricing-west` backends are enforced at L7. The
-terminal output ends with sampled east/west response counts for the requested
-split.
+This commits a single `HTTPRoute` manifest to runtime Git pinning pricing
+weights to `0/100` east/west. The route parents the global `pricing`
+Service and routes weighted backends to `pricing-east` (weight=0) and
+`pricing-west` (weight=100) — the per-cluster Services we named in the
+intro. The waypoint enforces those weights at L7.
 
-**What to say:**
-> "These weights are committed to the same GitOps tree, reconciled by Argo
-> CD. **Blue/green, canary, region migration — they're all the same primitive
-> in this platform: an `HTTPRoute` weight in Git.** Same audit trail, same
-> revert mechanism, same approval workflow. The waypoint is the L7 data-plane
-> primitive that makes the weights real."
+**Switch to Argo CD** while it reconciles (~10 s). You'll see the new
+`HTTPRoute` resource child appear under both `mesh-policy-east-pricing`
+and `mesh-policy-west-pricing`, briefly `OutOfSync`, then `Synced`.
+
+The terminal output finishes with the same `[mesh-loop]` summary line
+format as Beat 1, this time showing **all-west, no east**:
+
+```
+[mesh-loop] traffic-shift result: 80 calls — east: 0, west: 80, other: 0, failures: 0
+```
+
+**What to say (pointing at the Argo CD diff, then the terminal):**
+> "One file in Git. Argo CD reconciled it. The waypoint is now enforcing
+> 0/100 east/west — **the exact same caller, the exact same DNS name,
+> deliberately steered.** Blue/green, canary, regional cutover — they're
+> the same primitive: an `HTTPRoute` weight in Git. Same audit trail,
+> same approval workflow, same revert path."
+
+> **If you want to bring it back to a balanced mix on stage**, run
+> `make demo-shift-50-50`. It re-commits the route at 50/50 and the
+> Kiali edges return to balanced.
+
+**Closer for the whole scene:**
+> "Auto by default. Resilient when reality misbehaves. Deliberate when
+> you have a reason. Same caller, same DNS, same `HTTPRoute` primitive —
+> three operating modes of one platform."
 
 ---
 
@@ -375,6 +407,12 @@ make resume
 
 Print this and tape it to the side of your screen.
 
+**Scene 5 beats in order:**
+
+1. `make demo-call-trace` — auto distribution.
+2. `make demo-failover` — resilience.
+3. `make demo-shift-0-100` — deliberate canary (optional). Bring back with `make demo-shift-50-50`.
+
 | If this happens | Do this |
 | --- | --- |
 | You scrolled past the password | `make creds` |
@@ -384,3 +422,4 @@ Print this and tape it to the side of your screen.
 | The wrong scene state on the second demo | `make reset-demo` |
 | Something fully wedged | `make down && make up && make demo` (~5 min cold) |
 | The audience asks "what is `traffic-gen`?" | "Synthetic load source so the mesh is never quiet — production would have real users." |
+| The audience asks "why three pricing Services?" | "`pricing` is the global front door, `pricing-east` / `pricing-west` are per-cluster handles for canaries. Beats 1–2 use the global one, Beat 3 uses the per-cluster ones." |
