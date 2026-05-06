@@ -193,7 +193,9 @@ The `inventory` entry shows `status: 200`.
 
 8. Search `mesh-policy-east-pricing` and click it. The tree refreshes —
    you'll see a new `AuthorizationPolicy` resource child appear, briefly
-   `OutOfSync`, then `Synced`.
+   `OutOfSync`, then `Synced`. Repeat with `mesh-policy-west-pricing`:
+   the **same** `from-checkout` policy lands there too. One approval, two
+   clusters.
 
 **Switch to the Kiali tab.**
 
@@ -209,13 +211,29 @@ kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
 ```
 
 The `pricing` entry now shows `status: 200` and a `cluster` field (east or
-west, depending on which copy answered).
+west, depending on which copy answered). **All** of the responses are 200 —
+no 403s, no 503s — because the approval was mirrored to the west cluster
+too (more on this below).
+
+**Demo-running note — call this out if the audience asks "but pricing
+runs in two clusters?":**
+> Pricing is a global service (`istio.io/global=true` on both Service
+> copies), so the east waypoint load-balances `checkout → pricing` across
+> east and west endpoints. The portal noticed pricing has rows in both
+> clusters' app catalog and committed `from-checkout.yaml` to *both*
+> `mesh-policies/east/pricing/` and `mesh-policies/west/pricing/` in a
+> single approval. If we'd only written the east policy, ~50% of requests
+> would land on the west pricing pod, get denied at west's waypoint, and
+> come back as 503s. The mirroring is what makes Scene 5 (failover) and
+> Scene 6 (traffic-shift) work without a second approval.
 
 **What to say:**
 > "The pricing owner approved the request. The portal committed a tight
 > waypoint-scoped `AuthorizationPolicy` to Git for caller identity, plus the
-> ztunnel companion policy that keeps the port gate at the workload layer.
-> Argo CD reconciled it into the workload cluster. **The exact same caller
+> ztunnel companion policy that keeps the port gate at the workload layer
+> — and because pricing is a global service, it committed those policies
+> to *every* cluster pricing runs in. One click, fleet-wide reconcile.
+> Argo CD picked it up in both clusters. **The exact same caller
 > traffic that was being denied is now allowed, and you watched the new
 > edge appear on the Kiali graph in front of you.** Deny and Revoke walk
 > back through the same loop."
