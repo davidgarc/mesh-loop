@@ -124,11 +124,14 @@ then expand its tree (click the app, *App Details* → *Resource Tree*).
 The graph has these edges:
 - `traffic-gen → checkout`
 - `checkout → inventory` (and an edge to `inventory@west`)
+- `checkout → pricing` rendered **red** (100% 4xx)
 
-There is **no `checkout → pricing` edge**, even though checkout has been
-trying to call pricing the whole time. The L4 ztunnel is dropping those
-connections under a scene-zero `default-deny` `AuthorizationPolicy`. **The
-absence of the edge is the security boundary.**
+The red edge is the security boundary: checkout has been trying to call
+pricing the whole time, and every request is being rejected. The pricing
+service is fronted by an ambient **waypoint**, and a scene-zero
+`waypoint-default-deny` `AuthorizationPolicy` causes the waypoint to return
+**HTTP 403 (`RBAC: access denied`)** for any caller that hasn't been
+approved.
 
 **Optional terminal proof** (open a side terminal):
 
@@ -137,15 +140,29 @@ kubectl --context kind-east -n traffic-gen exec deployment/traffic-gen -- \
   curl -s http://checkout.checkout.svc:8080/checkout | python3 -m json.tool
 ```
 
-The `pricing` entry shows `error: ... connection reset by peer`. The
-`inventory` entry shows `status: 200`.
+The `pricing` entry shows `"status": 403` (and a body parse error, because
+the response body is the literal string `RBAC: access denied`, not JSON).
+The `inventory` entry shows `status: 200`.
+
+**Demo-running note — call this out if asked, otherwise keep it tight:**
+> The reason we *see* the red edge at all is because pricing is behind an
+> L7 waypoint, so the waypoint sees the HTTP request, denies it, and emits
+> a request metric with `response_code="403"` that Kiali graphs. **If
+> pricing were ambient L4 only (ztunnel and nothing else), the ztunnel
+> would TCP-reset the connection before any HTTP exchange, no L7 metric
+> would be emitted, and Kiali would show no edge at all** — the original
+> "absence of the edge is the security boundary" framing. We picked the
+> waypoint design here because Scene 6's traffic-shift weights need L7
+> enforcement; the trade-off is that the deny is now visible as a 403/red
+> edge instead of an invisible L4 RST.
 
 **What to say:**
 > "Zero trust is the default state. checkout is *in* the mesh, with workload
 > identity, mTLS, the lot. But it cannot reach pricing because no one has
-> approved that edge. The ztunnel rejects the connection at L4 — no app
-> code, no firewall rules, no NetworkPolicy. **In Kiali, that denial shows
-> up as the absence of an edge.** Now let's grant it."
+> approved that edge. **In Kiali, that denial shows up as a red edge —
+> 100% RBAC errors at the pricing waypoint.** No app code, no firewall
+> rules, no NetworkPolicy — just an `AuthorizationPolicy` and a workload
+> identity. Now let's grant it."
 
 ---
 

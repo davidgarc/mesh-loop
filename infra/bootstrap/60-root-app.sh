@@ -80,8 +80,8 @@ fi
 for cluster in east west; do
   wait_for_argocd_app "platform-${cluster}"
   wait_for_argocd_app "${cluster}-eastwest-gateway"
-  wait_for_argocd_app "app-${cluster}-pricing"
   export_kind_kubeconfig "${cluster}"
   ensure_eastwest_gateway_ready "${cluster}"
   ensure_pricing_waypoint_ready "${cluster}"
+  wait_for_argocd_app "app-${cluster}-pricing"
 done

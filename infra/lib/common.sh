@@ -178,12 +178,14 @@ ensure_pricing_waypoint_ready() {
   local programmed
 
   context="$(kind_context "${cluster}")"
-  if ! kubectl --context "${context}" -n pricing get gateway pricing-waypoint \
-    >/dev/null 2>&1; then
-    die "${cluster} pricing-waypoint Gateway is missing"
-  fi
 
   for attempt in {1..120}; do
+    if ! kubectl --context "${context}" -n pricing get gateway pricing-waypoint \
+      >/dev/null 2>&1; then
+      sleep 2
+      continue
+    fi
+
     if (( attempt == 1 || attempt % 15 == 0 )); then
       kubectl --context "${context}" -n pricing annotate gateway pricing-waypoint \
         "mesh-loop.dev/reconcile-at=$(date +%s)" --overwrite >/dev/null 2>&1 || true
