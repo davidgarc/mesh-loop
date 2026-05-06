@@ -119,6 +119,70 @@ assert_kiali_workload() {
   exit 1
 }
 
+assert_pricing_waypoint() {
+  local cluster="$1"
+  local gateway_class
+  local programmed
+  local svc
+  local waypoint_svc
+  local use_waypoint
+  local global_label
+
+  gateway_class="$(
+    kubectl --context "kind-${cluster}" -n pricing get gateway pricing-waypoint \
+      -o jsonpath='{.spec.gatewayClassName}' 2>/dev/null || true
+  )"
+  if [[ "${gateway_class}" != "istio-waypoint" ]]; then
+    printf 'FAIL %s pricing-waypoint gatewayClassName=%s\n' \
+      "${cluster}" "${gateway_class:-unset}" >&2
+    exit 1
+  fi
+
+  programmed="$(
+    kubectl --context "kind-${cluster}" -n pricing get gateway pricing-waypoint \
+      -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null || true
+  )"
+  if [[ "${programmed}" != "True" ]]; then
+    printf 'FAIL %s pricing-waypoint Programmed=%s\n' \
+      "${cluster}" "${programmed:-unset}" >&2
+    exit 1
+  fi
+
+  for svc in pricing pricing-east pricing-west; do
+    use_waypoint="$(
+      kubectl --context "kind-${cluster}" -n pricing get service "${svc}" \
+        -o jsonpath='{.metadata.labels.istio\.io/use-waypoint}' 2>/dev/null || true
+    )"
+    if [[ "${use_waypoint}" != "pricing-waypoint" ]]; then
+      printf 'FAIL %s pricing Service %s use-waypoint=%s\n' \
+        "${cluster}" "${svc}" "${use_waypoint:-unset}" >&2
+      exit 1
+    fi
+  done
+
+  waypoint_svc="$(
+    kubectl --context "kind-${cluster}" -n pricing get service \
+      -l gateway.networking.k8s.io/gateway-name=pricing-waypoint \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+  )"
+  if [[ -z "${waypoint_svc}" ]]; then
+    printf 'FAIL %s pricing waypoint Service is missing\n' "${cluster}" >&2
+    exit 1
+  fi
+
+  global_label="$(
+    kubectl --context "kind-${cluster}" -n pricing get service "${waypoint_svc}" \
+      -o jsonpath='{.metadata.labels.istio\.io/global}' 2>/dev/null || true
+  )"
+  if [[ "${global_label}" != "true" ]]; then
+    printf 'FAIL %s pricing waypoint Service %s global=%s\n' \
+      "${cluster}" "${waypoint_svc}" "${global_label:-unset}" >&2
+    exit 1
+  fi
+
+  printf 'PASS pricing waypoint is Programmed and service-enrolled on %s\n' "${cluster}"
+}
+
 trap cleanup EXIT
 
 make up
@@ -138,6 +202,7 @@ for cluster in east west; do
     assert_ambient_namespace "${cluster}" "${namespace}"
     assert_no_sidecar "${cluster}" "${namespace}"
   done
+  assert_pricing_waypoint "${cluster}"
 done
 
 kubectl --context kind-east -n checkout rollout status deployment/checkout --timeout=180s

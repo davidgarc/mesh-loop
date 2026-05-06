@@ -1,0 +1,22 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-pricing-waypoint
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: baseline
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pricing
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "mesh.local/ns/pricing/sa/pricing-waypoint"
+      to:
+        - operation:
+            ports:
+              - "8080"

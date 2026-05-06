@@ -196,7 +196,8 @@ west, depending on which copy answered).
 
 **What to say:**
 > "The pricing owner approved the request. The portal committed a tight
-> `AuthorizationPolicy` to Git — caller principal, callee port, that's it.
+> waypoint-scoped `AuthorizationPolicy` to Git for caller identity, plus the
+> ztunnel companion policy that keeps the port gate at the workload layer.
 > Argo CD reconciled it into the workload cluster. **The exact same caller
 > traffic that was being denied is now allowed, and you watched the new
 > edge appear on the Kiali graph in front of you.** Deny and Revoke walk
@@ -270,26 +271,17 @@ make demo-shift-0-100
 Each command commits an `HTTPRoute` manifest to runtime Git. **Switch to the
 Argo CD tab** between commands and search `mesh-policy-east-pricing`.
 You'll see the new `HTTPRoute` resource appear and reconcile within ~10 s.
-
-> **Honesty caveat:** the Scene 6 visual punch-line — east/west request
-> share moving in real time on Grafana — needs an Istio L7 *waypoint* to
-> enforce the weights. This stack runs ambient L4 only (no waypoints), so
-> the manifest is committed and reconciled cleanly, but the data-plane
-> doesn't honor the weights. Grafana's "TCP connections by destination
-> cluster" panel still moves (because the weighted manifest also installs
-> a destination-cluster preference) but won't show clean 90/10 splits.
-> A waypoint deployment is queued as Phase 12 work; until then, frame
-> Scene 6 as the **GitOps half** of the story (the manifest, the audit
-> trail, Argo CD reconciling), and reference Scene 5's failover as proof
-> the data plane *does* respond to GitOps changes.
+The pricing service is enrolled to an Istio ambient waypoint, so the route's
+weighted `pricing-east` and `pricing-west` backends are enforced at L7. The
+terminal output ends with sampled east/west response counts for the requested
+split.
 
 **What to say:**
 > "These weights are committed to the same GitOps tree, reconciled by Argo
 > CD. **Blue/green, canary, region migration — they're all the same primitive
 > in this platform: an `HTTPRoute` weight in Git.** Same audit trail, same
-> revert mechanism, same approval workflow. The data-plane primitive
-> behind the curtain is an L7 waypoint, which is a one-line policy add
-> we'll show in a follow-up."
+> revert mechanism, same approval workflow. The waypoint is the L7 data-plane
+> primitive that makes the weights real."
 
 ---
 

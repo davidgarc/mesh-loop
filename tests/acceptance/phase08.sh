@@ -23,7 +23,7 @@ cleanup() {
     kill "${portal_web_pf_pid}" >/dev/null 2>&1 || true
     wait "${portal_web_pf_pid}" 2>/dev/null || true
   fi
-  rm -f "${portal_web_pf_log:-}"
+  rm -rf "${portal_web_pf_log:-}" "${portal_web_build_dir:-}" "${playwright_output_dir:-}"
 }
 
 wait_for_app() {
@@ -60,8 +60,15 @@ wait_for_http() {
 
 trap cleanup EXIT
 
-npm --prefix portal/web ci
-npm --prefix portal/web run build
+if [[ ! -d portal/web/node_modules ]]; then
+  npm --prefix portal/web ci
+fi
+
+portal_web_build_dir="$(mktemp -d -t mesh-loop-phase08-web-build.XXXXXX)"
+npm --prefix portal/web run build -- \
+  --configLoader runner \
+  --outDir "${portal_web_build_dir}" \
+  --emptyOutDir true
 
 make up
 
@@ -88,7 +95,10 @@ fi
 printf 'PASS portal web proxies /api to portal API\n'
 
 npm --prefix portal/web exec -- playwright install chromium
-PORTAL_BASE_URL="${PORTAL_WEB_URL}" npm --prefix portal/web run test:e2e -- --project=chromium
+playwright_output_dir="$(mktemp -d -t mesh-loop-phase08-playwright.XXXXXX)"
+PORTAL_BASE_URL="${PORTAL_WEB_URL}" npm --prefix portal/web run test:e2e -- \
+  --project=chromium \
+  --output "${playwright_output_dir}"
 printf 'PASS browser onboarded an app through the portal UI\n'
 
 wait_for_app app-east-phase08-ui

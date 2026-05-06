@@ -12,13 +12,54 @@ data:
       "uid": "mesh-loop-cross-cluster-traffic",
       "title": "Mesh Loop / Cross-cluster Traffic",
       "schemaVersion": 39,
-      "version": 2,
+      "version": 3,
       "refresh": "5s",
       "time": {
         "from": "now-5m",
         "to": "now"
       },
       "panels": [
+        {
+          "type": "stat",
+          "title": "Waypoint HTTP requests / sec by weighted backend",
+          "description": "Rate of L7 pricing requests exported by the waypoint, grouped by the backend service selected by the HTTPRoute.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "expr": "sum by (destination_service_name, destination_cluster) (rate(istio_requests_total{destination_service_name=~\"pricing-east|pricing-west\"}[1m]))",
+              "legendFormat": "{{destination_service_name}} / {{destination_cluster}}"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": ["lastNotNull"],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "area",
+            "textMode": "value_and_name",
+            "orientation": "horizontal"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "decimals": 2,
+              "color": {
+                "mode": "palette-classic"
+              }
+            }
+          },
+          "gridPos": {
+            "h": 6,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          }
+        },
         {
           "type": "stat",
           "title": "Pricing connections / sec by destination cluster",
@@ -57,7 +98,7 @@ data:
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 0
+            "y": 6
           }
         },
         {
@@ -108,7 +149,7 @@ data:
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 6
+            "y": 12
           }
         },
         {
@@ -148,7 +189,7 @@ data:
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 15
+            "y": 21
           }
         }
       ]

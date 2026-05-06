@@ -29,6 +29,9 @@ kind load docker-image "${image}" --name mgmt >/dev/null
 log "Ensuring portal namespace"
 kubectl --context kind-mgmt create namespace portal --dry-run=client -o yaml \
   | kubectl --context kind-mgmt apply -f - >/dev/null
+kubectl --context kind-mgmt label namespace portal \
+  app.kubernetes.io/part-of=mesh-loop \
+  --overwrite >/dev/null
 
 if kubectl --context kind-mgmt -n portal get secret portal-gitea-token \
   -o jsonpath='{.data.GITEA_TOKEN}' 2>/dev/null | grep -q .; then

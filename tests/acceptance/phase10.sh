@@ -33,8 +33,8 @@ make demo-failover
 wait_for_dashboard_configmap east
 wait_for_dashboard_configmap west
 
-MESH_LOOP_SKIP_UP=1 make demo-shift-90-10
-MESH_LOOP_SKIP_UP=1 make demo-shift-50-50
-MESH_LOOP_SKIP_UP=1 make demo-shift-0-100
+MESH_LOOP_SKIP_UP=1 SHIFT_SAMPLE_CALLS="${SHIFT_SAMPLE_CALLS:-80}" make demo-shift-90-10
+MESH_LOOP_SKIP_UP=1 SHIFT_SAMPLE_CALLS="${SHIFT_SAMPLE_CALLS:-80}" make demo-shift-50-50
+MESH_LOOP_SKIP_UP=1 SHIFT_SAMPLE_CALLS="${SHIFT_SAMPLE_CALLS:-80}" make demo-shift-0-100
 
-pass "phase10 failover and traffic-shift demos"
+pass "phase10 failover and waypoint traffic-shift demos"

@@ -195,7 +195,7 @@ derived from the Docker subnet as `.255.200-.255.250` for each `/16` network.
 | Gateway API CRDs | `east`, `west` | Vendored from Gateway API `v1.4.0` experimental install manifest. |
 | Istio ambient platform | `east`, `west` | `meshID=mesh-loop`, per-cluster `global.network`, and `AMBIENT_ENABLE_MULTI_NETWORK=true`. |
 | East-west Gateway | `east`, `west` | Gateway API `Gateway` named `istio-eastwestgateway`, HBONE listener on `15008`. |
-| Istio PodMonitors | `east`, `west` | Prometheus scrapes `ztunnel` and `istiod` metrics so Kiali can render graph traffic. |
+| Istio PodMonitors | `east`, `west` | Prometheus scrapes `ztunnel`, `istiod`, and waypoint metrics so Kiali can render ambient TCP and pricing L7 graph traffic. |
 | Remote secrets | reciprocal | Demo-only kubeconfigs generated from local workload-cluster credentials and reconciled by Argo CD. Istio receives `istio-remote-secret-*`; Kiali receives labeled audit secrets plus `kiali-multi-cluster-secret` for the direct chart mount. |
 
 ## Phase 6 Sample Apps
@@ -233,28 +233,31 @@ Application per cluster/app pair, named `app-<cluster>-<app>`.
 | Component | Location | Notes |
 | --- | --- | --- |
 | Request store | SQLite `access_requests` table | Tracks PENDING, APPROVED, DENIED, and REVOKED requests. |
-| Policy Git writes | `gitops/mesh-policies/<callee-cluster>/<callee-app>/from-<caller>.yaml` | Approval writes an Istio `AuthorizationPolicy`; revocation deletes it. |
-| Baseline deny | `gitops/mesh-policies/*/pricing/00-default-deny.yaml` | Empty `ALLOW` policy denies unmatched callers to `pricing`. |
+| Policy Git writes | `gitops/mesh-policies/<callee-cluster>/<callee-app>/from-<caller>.yaml` | Approval writes waypoint-scoped and ztunnel Istio `AuthorizationPolicy` resources; revocation deletes them. |
+| Baseline deny | `gitops/mesh-policies/*/pricing/00-default-deny.yaml` and `02-waypoint-default-deny.yaml` | ztunnel admits only the pricing waypoint to pricing pods, and the waypoint denies unmatched callers to the `pricing` Service. |
 | ApplicationSet | `mesh-loop-policies` | Watches `mesh-policies/*/*`, syncs every 10s, and prunes removed grants. |
 | Demo | `make demo-zero-trust` | Proves deny-before-approval, approval, deny-without-Git-change, and revoke. |
 
-Generated grants currently enforce source identity
-(`mesh.local/ns/<namespace>/sa/default`) and port at ambient L4. The requested
-path is stored as a policy annotation for auditability; path-level enforcement
-requires a waypoint/L7 policy layer and is intentionally not faked.
+Generated pricing grants enforce source identity at the Service waypoint and
+enforce the caller plus port in a selector-based ztunnel companion policy. The
+split matters for east-west ambient traffic: the remote HBONE gateway path does
+not reliably expose the backend port to waypoint-layer RBAC, while ztunnel still
+enforces port `8080` at the workload layer. The requested path is stored as a
+policy annotation for auditability.
 
 ## Phase 10 Failover and Traffic Shifts
 
 | Component | Location | Notes |
 | --- | --- | --- |
 | Failover demo | `demos/failover.sh` | Creates east/west checkout-to-pricing grants via the portal API, runs calls from a fresh debug pod in `east/checkout`, commits east `pricing` to zero replicas in runtime Git, and requires at least 99% successful post-scale calls from west. |
-| Traffic-shift demo | `demos/traffic-shift.sh` | Commits `90-traffic-shift.yaml` into runtime Gitea under `mesh-policies/<cluster>/pricing/` and waits for the mesh-policy ApplicationSet to reconcile the preset. |
+| Traffic-shift demo | `demos/traffic-shift.sh` | Commits `90-traffic-shift.yaml` into runtime Gitea under `mesh-policies/<cluster>/pricing/`, waits for waypoint-backed HTTPRoute acceptance, and samples live checkout-to-pricing traffic for the requested east/west split. |
 | Dashboard GitOps | `gitops/platform/<cluster>/observability/phase10-dashboards.yaml` | Provides Grafana dashboards for cross-cluster traffic, zero-trust denials, and access grants. |
 
-The failover path is the Phase 10 hard acceptance signal. The traffic-shift
-targets install Gateway API `HTTPRoute` presets and an audit ConfigMap through
-GitOps; request-share visualization depends on the mesh telemetry available in
-the local ambient data plane.
+The failover path is the Phase 10 availability signal. The traffic-shift targets
+install Gateway API `HTTPRoute` presets and an audit ConfigMap through GitOps.
+Pricing is enrolled to an ambient waypoint in both workload clusters, and the
+route weights select the global `pricing-east` and `pricing-west` backend
+Services.
 
 ## Phase 11 Executive Lifecycle
 

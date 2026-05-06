@@ -29,6 +29,12 @@ external_services:
     in_cluster_url: http://kube-prometheus-stack-grafana.observability
     url: http://grafana.mesh.local
 
+kiali_feature_flags:
+  validations:
+    ignore:
+      - KIA0106
+      - KIA1301
+
 server:
   web_fqdn: kiali.mesh.local
   web_port: 20001

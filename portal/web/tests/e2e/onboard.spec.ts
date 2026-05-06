@@ -10,7 +10,7 @@ test("onboards an app from the portal UI and sees it running", async ({ page }) 
   await page.getByRole("textbox", { name: "Owner", exact: true }).fill("team-commerce");
   await page.getByRole("textbox", { name: "Namespace", exact: true }).fill("phase08-ui");
   await page.getByRole("combobox", { name: "Cluster", exact: true }).selectOption("east");
-  await page.getByRole("textbox", { name: "Image", exact: true }).fill("mesh-loop/pricing:0.1.0");
+  await page.getByLabel("Image", { exact: true }).fill("mesh-loop/pricing:0.1.0");
   await page.getByRole("spinbutton", { name: "Port", exact: true }).fill("8080");
   await page.getByRole("spinbutton", { name: "Replicas", exact: true }).fill("1");
 

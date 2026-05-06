@@ -86,7 +86,18 @@ def test_authorization_policy_allows_caller_identity_on_port() -> None:
     assert mesh_policy_git_path(caller, callee) == "mesh-policies/east/pricing/from-checkout.yaml"
     assert "kind: AuthorizationPolicy" in manifest
     assert "name: from-checkout" in manifest
+    assert "name: from-checkout-ztunnel" in manifest
     assert "namespace: pricing" in manifest
+    assert "targetRefs:" in manifest
+    assert "selector:" in manifest
+    assert "kind: Service" in manifest
+    assert "name: pricing" in manifest
+    assert "name: pricing-east" in manifest
+    assert "name: pricing-west" in manifest
     assert 'mesh-loop.dev/requested-path: "/price"' in manifest
     assert '"mesh.local/ns/checkout/sa/default"' in manifest
-    assert '- "8080"' in manifest
+    assert '"mesh.local/ns/pricing/sa/pricing-waypoint"' in manifest
+    assert '"mesh.local/ns/istio-system/sa/istio-eastwestgateway"' in manifest
+    target_ref_policy, ztunnel_policy = manifest.split("---", 1)
+    assert '- "8080"' not in target_ref_policy
+    assert '- "8080"' in ztunnel_policy

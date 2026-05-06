@@ -35,6 +35,7 @@ cleanup() {
   kubectl --context kind-east -n checkout delete pod "${CURL_POD}" \
     --ignore-not-found=true --wait=false >/dev/null 2>&1 || true
   rm -f "${portal_web_pf_log:-}" "${gitea_pf_log:-}" "${curl_output:-}" "${gitea_response:-}"
+  rm -rf "${portal_web_build_dir:-}" "${playwright_output_dir:-}"
 }
 
 pass() {
@@ -242,8 +243,14 @@ trap cleanup EXIT
 curl_output="$(mktemp -t mesh-loop-phase09-curl.XXXXXX)"
 gitea_response="$(mktemp -t mesh-loop-phase09-gitea.XXXXXX.json)"
 
-npm --prefix portal/web ci
-npm --prefix portal/web run build
+if [[ ! -d portal/web/node_modules ]]; then
+  npm --prefix portal/web ci
+fi
+portal_web_build_dir="$(mktemp -d -t mesh-loop-phase09-web-build.XXXXXX)"
+npm --prefix portal/web run build -- \
+  --configLoader runner \
+  --outDir "${portal_web_build_dir}" \
+  --emptyOutDir true
 pass "portal web dependencies install and build"
 
 if make up; then
@@ -295,8 +302,11 @@ ensure_curl_pod
 wait_for_pricing_denied "checkout namespace is denied by default before approval"
 
 npm --prefix portal/web exec -- playwright install chromium
+playwright_output_dir="$(mktemp -d -t mesh-loop-phase09-playwright.XXXXXX)"
 if PORTAL_BASE_URL="${PORTAL_WEB_URL}" npm --prefix portal/web run test:e2e -- \
-  tests/e2e/access-request.spec.ts --project=chromium; then
+  tests/e2e/access-request.spec.ts \
+  --project=chromium \
+  --output "${playwright_output_dir}"; then
   pass "browser submitted and approved checkout to pricing access"
 else
   fail "browser could not submit and approve checkout to pricing access"

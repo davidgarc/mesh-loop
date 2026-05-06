@@ -42,6 +42,9 @@
 - Updated `README.md`, `docs/demo-script.md`, and `docs/runbook.md` to the
   clean URLs and documented the `MESH_LOOP_SKIP_HOSTS=1` / Host header
   escape hatch.
+- Replaced the Phase 0 `make smoke` placeholder with a real live-stack smoke
+  test that verifies Argo CD health, ambient namespaces, pricing waypoint
+  readiness, checkout reachability, and the four demo hostnames.
 - Fixed a pre-existing nginx proxy regression in `portal/web/nginx.conf`:
   using a variable in `proxy_pass` made nginx skip the `/api/` prefix
   rewrite, so every portal API request returned 404. Added an explicit
@@ -92,4 +95,5 @@
   - `POST /api/apps` against portal.mesh.local with a sample payload -> 201
     with a Gitea commit SHA.
 - `make reset-demo` reconciles all 40 Applications back to Synced/Healthy.
+- `make smoke` passes against the live stack.
 - `make acceptance-phase11` passes against the new URLs.

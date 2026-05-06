@@ -27,6 +27,13 @@ def mesh_policy_git_path(caller: MeshPolicyApp, callee: MeshPolicyApp) -> str:
     return f"mesh-policies/{callee.cluster}/{callee.name}/from-{caller.name}.yaml"
 
 
+def waypoint_target_refs(callee: MeshPolicyApp) -> list[str]:
+    names = [callee.name]
+    if callee.name == "pricing":
+        names.extend(["pricing-east", "pricing-west"])
+    return names
+
+
 def render_app_manifest(app: AppCreate) -> str:
     owner = yaml_quote(app.owner)
     image = yaml_quote(app.image)
@@ -110,6 +117,28 @@ def render_authorization_policy(
     requested_path = yaml_quote(path)
     comment = yaml_quote(decision_comment)
     principal = yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/{caller.namespace}/sa/default")
+    principals = [principal]
+    if callee.name == "pricing":
+        principals.extend(
+            [
+                yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/{callee.namespace}/sa/pricing-waypoint"),
+                yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/istio-system/sa/istio-eastwestgateway"),
+            ]
+        )
+    principal_lines = "\n".join(f"              - {item}" for item in principals)
+    target_to = ""
+    if callee.name != "pricing":
+        target_to = f'''
+      to:
+        - operation:
+            ports:
+              - "{port}"'''
+    target_ref_lines = "\n".join(
+        f'''    - group: ""
+      kind: Service
+      name: {name}'''
+        for name in waypoint_target_refs(callee)
+    )
 
     return f"""apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -125,6 +154,32 @@ metadata:
     mesh-loop.dev/callee: {callee_ref}
     mesh-loop.dev/requested-path: {requested_path}
     mesh-loop.dev/decision-comment: {comment}
+spec:
+  targetRefs:
+{target_ref_lines}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+{principal_lines}
+{target_to}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {policy_name}-ztunnel
+  namespace: {callee.namespace}
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: portal-api
+    mesh-loop.dev/access-request-id: "{request_id}"
+  annotations:
+    mesh-loop.dev/caller: {caller_ref}
+    mesh-loop.dev/callee: {callee_ref}
+    mesh-loop.dev/requested-path: {requested_path}
+    mesh-loop.dev/decision-comment: {comment}
+    mesh-loop.dev/enforcement-layer: ztunnel
 spec:
   selector:
     matchLabels:
