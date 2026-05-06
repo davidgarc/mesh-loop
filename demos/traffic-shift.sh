@@ -453,6 +453,14 @@ run_sample_loop() {
 
   printf 'INFO traffic-shift result: success=%s failure=%s east=%s west=%s other=%s\n' \
     "${success}" "${failure}" "${east_hits}" "${west_hits}" "${other_hits}"
+  log "$(printf 'traffic-shift %s/%s result: %d calls — east: %d, west: %d, other: %d, failures: %d' \
+    "${EAST_WEIGHT}" \
+    "${WEST_WEIGHT}" \
+    "${SHIFT_SAMPLE_CALLS}" \
+    "${east_hits}" \
+    "${west_hits}" \
+    "${other_hits}" \
+    "${failure}")"
 }
 
 absolute_value() {

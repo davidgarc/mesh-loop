@@ -355,7 +355,7 @@ The terminal output finishes with the same `[mesh-loop]` summary line
 format as Beat 1, this time showing **all-west, no east**:
 
 ```
-[mesh-loop] traffic-shift result: 80 calls — east: 0, west: 80, other: 0, failures: 0
+[mesh-loop] traffic-shift 0/100 result: 80 calls — east: 0, west: 80, other: 0, failures: 0
 ```
 
 **What to say (pointing at the Argo CD diff, then the terminal):**
