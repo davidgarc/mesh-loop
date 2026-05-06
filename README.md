@@ -1,27 +1,30 @@
 # mesh-loop
 
 `mesh-loop` is a local, laptop-runnable showcase for Istio ambient mode across
-multiple Kubernetes clusters, bootstrapped by GitOps with ArgoCD, and managed
+multiple Kubernetes clusters, bootstrapped by GitOps with Argo CD, and managed
 through a self-service portal for app onboarding and owner-approved app-to-app
 access.
 
-## Current Phase
+## Current State
 
-This repository is at Phase 11: executive demo polish. `make up`
-creates three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`,
-generates demo-only mesh CA material and remote cluster credentials, builds and
-loads local sample app, portal API, and portal web images, seeds a local
-`mesh/gitops` repository, installs Argo CD, registers `east` and `west`,
-applies the root app-of-apps, deploys ambient platform slices plus east-west
-gateways to both workload clusters, deploys `checkout`, `pricing`, and
-`inventory` plus default-deny pricing policies and Grafana dashboards through
-ApplicationSets, and runs the portal backend and frontend on `mgmt`. Phase 11
-adds reset/replay, an ingress-published demo URL surface, host alias cleanup,
-and stronger pause/resume/nuke lifecycle behavior.
+This repository is a complete Phase 11 demo environment. `make up` creates
+three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`, generates
+demo-only mesh CA material and remote cluster credentials, builds and loads the
+sample app plus portal images, seeds a local `mesh/gitops` repository, installs
+Argo CD, registers `east` and `west`, and applies the root app-of-apps.
+
+The workload clusters run Istio ambient mode in a multi-primary, multi-network
+shape. Each workload cluster has its own `istiod`, CNI, ztunnel, east-west
+Gateway, Kiali, Prometheus, and Grafana. `pricing` is deployed in both clusters
+with ambient waypoint enrollment so the demo can show zero-trust authorization,
+cross-cluster failover, and weighted HTTP traffic shifting. The management
+cluster publishes Portal, Argo CD, Kiali, and Grafana through ingress-nginx on
+clean `*.mesh.local` URLs; the demo path no longer depends on `kubectl
+port-forward`.
 
 ## Prerequisites
 
-Phase 11 requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
+The demo requires Docker, Kind, kubectl, curl, git, OpenSSL, `uv`, Node.js 20+,
 npm, GNU-compatible `make`, and network access the first time pinned images,
 manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
 packages, Node packages, and Playwright Chromium are pulled.
@@ -41,7 +44,7 @@ MetalLB configuration.
 
 ## Demo Lifecycle
 
-The planned lifecycle is:
+The supported lifecycle is:
 
 - `make doctor`: Phase 1 pre-flight host checks.
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
@@ -82,9 +85,9 @@ The planned lifecycle is:
   Argo CD, and portal state.
 - `make resume`: restart paused Kind node containers, refresh the root app,
   and re-publish demo links if `make demo` had enabled them.
-- `make reset-demo`: force-push the source-controlled GitOps baseline back into
-  runtime Gitea, clear/reseed the portal SQLite DB, and wait for scene-zero
-  sample apps, default-deny policies, traffic-gen, and the ingress stack.
+- `make reset-demo`: force-push the local GitOps baseline back into runtime
+  Gitea, clear/reseed the portal SQLite DB, and wait for scene-zero sample apps,
+  default-deny policies, traffic-gen, and the ingress stack.
 - `make down`: remove demo host aliases when possible, and remove Kind clusters
   and Docker networks.
 - `make nuke`: run `down`, remove local `mesh-loop/*` demo images, remove
@@ -92,8 +95,8 @@ The planned lifecycle is:
 
 ## Repository Layout
 
-- `infra/`: Kind, MetalLB, Gitea, ArgoCD bootstrap, and shared shell helpers.
-- `gitops/`: manifests mirrored into local Gitea and reconciled by ArgoCD.
+- `infra/`: Kind, MetalLB, Gitea, Argo CD bootstrap, and shared shell helpers.
+- `gitops/`: manifests mirrored into local Gitea and reconciled by Argo CD.
 - `portal/`: FastAPI backend and React/Vite frontend.
 - `apps/`: source for the checkout, pricing, and inventory demo apps.
 - `demos/`: scripted demo helpers for failover, traffic shifting, and tracing.
@@ -102,10 +105,10 @@ The planned lifecycle is:
 
 ## GitOps Model
 
-The project source lives in this repository. At runtime, bootstrap scripts will
-seed a local Gitea repository with `gitops/`; ArgoCD and the portal will talk
-only to that local Git server. Portal-generated commits are demo-local and are
-destroyed by teardown.
+The project source lives in this repository. At runtime, bootstrap scripts seed
+a local Gitea repository with `gitops/`; Argo CD and the portal talk only to
+that local Git server. Portal-generated commits are demo-local and are destroyed
+by teardown.
 
 In Phase 2 the seeded runtime repository is:
 
@@ -115,17 +118,25 @@ http://gitea.local/mesh/gitops
 
 That hostname is intentionally available inside the `mgmt` cluster.
 
-Argo CD consumes that same in-cluster URL. The current root application is
-`mesh-loop-root` in the `argocd` namespace.
+Argo CD consumes that same in-cluster URL. The root application is
+`mesh-loop-root` in the `argocd` namespace and syncs the `argocd/` tree from
+runtime Gitea.
+
+Generated demo secrets are part of the runtime Git seed, but not part of source
+control. `infra/bootstrap/30-root-ca.sh` writes local CA manifests under
+`gitops/platform/certs/` and cluster `cacerts/` paths. The
+`infra/bootstrap/55-istio-remote-secrets.sh` script writes reciprocal Istio and
+Kiali remote-secret manifests under `gitops/platform/<cluster>/remote-secrets/`,
+then reseeds Gitea. Those YAML files are ignored by Git and recreated as needed
+by `make up`.
 
 ## Security Notes
 
-This is a local showcase, not a production platform. Phase 2 writes demo-only
-CA private keys into Secret YAML under `gitops/platform/certs/`; Phase 5 writes
-demo-only remote cluster credentials under `gitops/platform/*/remote-secrets/`.
-Those files are intentionally marked as demo-only and must not be reused
-outside this local showcase. Authentication is out of scope for v1; the portal
-will use a persona header for the demo flow.
+This is a local showcase, not a production platform. Bootstrap generates
+demo-only CA private keys and remote-cluster kubeconfigs so Istio and Kiali can
+run as a local multi-cluster system. The generated Secret manifests are ignored
+by Git and must not be reused outside this local showcase. Authentication is out
+of scope for v1; the portal uses a persona header for the demo flow.
 
 Phase 7 also creates a demo-only Gitea access token in the Kubernetes Secret
 `portal/portal-gitea-token`. The token is generated at bootstrap time and is
@@ -146,14 +157,18 @@ by the `mesh-loop-apps` ApplicationSet. Each namespace is labeled for ambient
 mode.
 
 Phase 9 also seeds default-deny `AuthorizationPolicy` resources for `pricing`
-under `gitops/mesh-policies/<cluster>/pricing/`. Access is restored only when
-the portal commits a caller-specific grant into that same tree.
+under `gitops/mesh-policies/<cluster>/pricing/`. Scene zero denies direct
+checkout-to-pricing calls while allowing only the pricing waypoint to reach
+pricing pods. Access is restored only when the portal commits a caller-specific
+grant into that same tree.
 
 Phase 10 uses that same tree for demo traffic-shift presets. The
 `demo-shift-*` targets commit `90-traffic-shift.yaml` under
 `mesh-policies/<cluster>/pricing/`, then the existing mesh-policy ApplicationSet
 reconciles the waypoint-enforced `HTTPRoute` and audit ConfigMap to the workload
-clusters.
+clusters. The route attaches to the canonical `pricing` Service and weights the
+global `pricing-east` and `pricing-west` backend Services.
+
 `demo-failover` uses runtime Git to scale east `pricing` to zero, then restores
 it to one replica in cleanup. The traffic source is a fresh debug pod in
 `east/checkout` so stale workload certificates do not affect the failover
@@ -163,7 +178,8 @@ measurement.
 
 The backend lives under `portal/api/`. It is a Python 3.12 FastAPI app
 with SQLAlchemy, SQLite, Pydantic schemas, and a small Gitea HTTP client. The
-GitOps deployment is `portal-api` on `mgmt`; port-forward it with:
+GitOps deployment is `portal-api` on `mgmt`. The normal access path is through
+`portal.mesh.local`; for direct API debugging, port-forward it with:
 
 ```sh
 kubectl --context kind-mgmt -n portal port-forward svc/portal-api 28080:80
@@ -185,7 +201,8 @@ Apps, Access Requests, and Catalog. The Access Requests screen submits requests
 and exposes approve, deny, and revoke actions; the Catalog app detail shows
 active grants with a callee-side revoke action and can open the request form
 with the selected app prefilled as caller. The GitOps deployment is `portal-web`
-on `mgmt`; port-forward it with:
+on `mgmt`. The normal access path is `http://portal.mesh.local/`; for direct UI
+debugging, port-forward it with:
 
 ```sh
 kubectl --context kind-mgmt -n portal port-forward svc/portal-web 23000:80
@@ -231,8 +248,7 @@ must include code/config, Makefile updates, an acceptance script under
 
 ## Troubleshooting
 
-Troubleshooting guidance will be maintained in `docs/runbook.md` as the
-platform is implemented.
+Troubleshooting guidance is maintained in `docs/runbook.md`.
 
 ## Build Log
 
