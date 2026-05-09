@@ -35,8 +35,11 @@ import {
 } from "./api";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { Card } from "./components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Input, Label, Select, Textarea } from "./components/ui/form";
+import { Separator } from "./components/ui/separator";
+import { ThemeToggle } from "./components/theme-toggle";
+import { ThemeProvider } from "./components/theme-provider";
 import type {
   AccessRequest,
   AccessRequestPayload,
@@ -71,39 +74,41 @@ export function App(): JSX.Element {
   const [requestDraft, setRequestDraft] = useState<Partial<AccessRequestPayload>>({});
 
   return (
-    <QueryClientProviderShell>
-      <div className="min-h-screen px-4 py-5 sm:px-6 lg:px-10">
-        <div className="mx-auto max-w-7xl">
-          <Header persona={persona} onPersonaChange={setPersona} />
-          <nav className="mb-8 mt-8 flex flex-wrap gap-3" aria-label="Portal screens">
-            <NavButton active={screen === "apps"} onClick={() => setScreen("apps")}>
-              <LayoutGrid className="h-4 w-4" />
-              Apps
-            </NavButton>
-            <NavButton active={screen === "requests"} onClick={() => setScreen("requests")}>
-              <Inbox className="h-4 w-4" />
-              Access Requests
-            </NavButton>
-            <NavButton active={screen === "catalog"} onClick={() => setScreen("catalog")}>
-              <Boxes className="h-4 w-4" />
-              Catalog
-            </NavButton>
-          </nav>
+    <ThemeProvider defaultTheme="system" storageKey="mesh-loop-theme">
+      <QueryClientProviderShell>
+        <div className="min-h-screen bg-background">
+          <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+            <Header persona={persona} onPersonaChange={setPersona} />
+            <nav className="mb-8 mt-8 flex flex-wrap gap-2" aria-label="Portal screens">
+              <NavButton active={screen === "apps"} onClick={() => setScreen("apps")}>
+                <LayoutGrid className="h-4 w-4" />
+                Apps
+              </NavButton>
+              <NavButton active={screen === "requests"} onClick={() => setScreen("requests")}>
+                <Inbox className="h-4 w-4" />
+                Access Requests
+              </NavButton>
+              <NavButton active={screen === "catalog"} onClick={() => setScreen("catalog")}>
+                <Boxes className="h-4 w-4" />
+                Catalog
+              </NavButton>
+            </nav>
 
-          {screen === "apps" && <AppsScreen persona={persona} />}
-          {screen === "requests" && <RequestsScreen persona={persona} draft={requestDraft} />}
-          {screen === "catalog" && (
-            <CatalogScreen
-              persona={persona}
-              onRequestAccess={(callerAppId) => {
-                setRequestDraft({ caller_app_id: callerAppId });
-                setScreen("requests");
-              }}
-            />
-          )}
+            {screen === "apps" && <AppsScreen persona={persona} />}
+            {screen === "requests" && <RequestsScreen persona={persona} draft={requestDraft} />}
+            {screen === "catalog" && (
+              <CatalogScreen
+                persona={persona}
+                onRequestAccess={(callerAppId) => {
+                  setRequestDraft({ caller_app_id: callerAppId });
+                  setScreen("requests");
+                }}
+              />
+            )}
+          </div>
         </div>
-      </div>
-    </QueryClientProviderShell>
+      </QueryClientProviderShell>
+    </ThemeProvider>
   );
 }
 
@@ -120,35 +125,38 @@ function Header({
   onPersonaChange: (persona: string) => void;
 }): JSX.Element {
   return (
-    <header className="grid gap-5 rounded-[2.5rem] border border-white/60 bg-white/55 p-6 shadow-panel backdrop-blur-xl lg:grid-cols-[1fr_auto] lg:items-center">
-      <div>
-        <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-1.5 text-xs font-black uppercase tracking-[0.24em] text-amber-100">
+    <header className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex-1">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-md bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">
           <Sparkles className="h-3.5 w-3.5" />
           Ambient GitOps portal
         </div>
-        <h1 className="max-w-4xl text-4xl font-black tracking-[-0.06em] text-slate-950 sm:text-6xl">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
           Onboard apps without breaking the mesh.
         </h1>
-        <p className="mt-4 max-w-2xl text-base font-medium leading-7 text-slate-600">
+        <p className="mt-3 max-w-2xl text-sm text-muted-foreground sm:text-base">
           Commit Kubernetes manifests to local Gitea, let Argo CD reconcile them, and keep
           access grants reviewable before traffic is allowed through the mesh.
         </p>
       </div>
-      <div className="min-w-64 rounded-[1.7rem] border border-slate-200 bg-white/80 p-4">
-        <Label htmlFor="persona">Acting as</Label>
-        <Select
-          id="persona"
-          aria-label="Acting as"
-          value={persona}
-          onChange={(event) => onPersonaChange(event.target.value)}
-          className="mt-2"
-        >
-          {personas.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </Select>
+      <div className="flex items-center gap-4">
+        <ThemeToggle />
+        <div className="min-w-[200px] rounded-lg border bg-card p-4">
+          <Label htmlFor="persona">Acting as</Label>
+          <Select
+            id="persona"
+            aria-label="Acting as"
+            value={persona}
+            onChange={(event) => onPersonaChange(event.target.value)}
+            className="mt-2"
+          >
+            {personas.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
     </header>
   );
@@ -161,10 +169,10 @@ function NavButton({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean }): JSX.Element {
   return (
     <button
-      className={`inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-black transition ${
+      className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
         active
-          ? "bg-slate-950 text-white shadow-panel"
-          : "border border-white/70 bg-white/55 text-slate-700 hover:bg-white"
+          ? "bg-primary text-primary-foreground"
+          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
       } ${className ?? ""}`}
       {...props}
     />
@@ -210,124 +218,131 @@ function AppsScreen({ persona }: { persona: string }): JSX.Element {
   return (
     <main className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
       <Card>
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <Badge>FR-2 onboarding</Badge>
-            <h2 className="mt-3 text-3xl font-black tracking-[-0.04em]">Create an app</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              The portal writes an ambient Namespace, Deployment, and Service to runtime Git.
-            </p>
+        <CardHeader>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1">
+              <Badge variant="secondary">FR-2 onboarding</Badge>
+              <CardTitle className="mt-3">Create an app</CardTitle>
+              <p className="mt-2 text-sm text-muted-foreground">
+                The portal writes an ambient Namespace, Deployment, and Service to runtime Git.
+              </p>
+            </div>
+            <GitBranch className="h-6 w-6 text-muted-foreground" />
           </div>
-          <GitBranch className="h-8 w-8 text-teal-600" />
-        </div>
-
-        <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
-          <Field label="Name" htmlFor="name">
-            <Input
-              id="name"
-              name="name"
-              value={payload.name}
-              onChange={(event) => updatePayload("name", event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Owner" htmlFor="owner">
-            <Input
-              id="owner"
-              name="owner"
-              value={payload.owner}
-              onChange={(event) => updatePayload("owner", event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Namespace" htmlFor="namespace">
-            <Input
-              id="namespace"
-              name="namespace"
-              value={payload.namespace}
-              onChange={(event) => updatePayload("namespace", event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Cluster" htmlFor="cluster">
-            <Select
-              id="cluster"
-              name="cluster"
-              value={payload.cluster}
-              onChange={(event) => updatePayload("cluster", event.target.value as Cluster)}
-            >
-              <option value="east">east</option>
-              <option value="west">west</option>
-            </Select>
-          </Field>
-          <Field label="Image" htmlFor="image" className="sm:col-span-2">
-            <Input
-              id="image"
-              name="image"
-              list="demo-images"
-              value={payload.image}
-              onChange={(event) => updatePayload("image", event.target.value)}
-              required
-            />
-            <datalist id="demo-images">
-              {demoImages.map((image) => (
-                <option key={image} value={image} />
-              ))}
-            </datalist>
-            <p className="mt-2 text-xs font-semibold text-slate-500">
-              Demo images are loaded into both workload clusters during make up.
-            </p>
-          </Field>
-          <Field label="Port" htmlFor="port">
-            <Input
-              id="port"
-              name="port"
-              type="number"
-              min="1"
-              max="65535"
-              value={payload.port}
-              onChange={(event) => updatePayload("port", Number(event.target.value))}
-              required
-            />
-          </Field>
-          <Field label="Replicas" htmlFor="replicas">
-            <Input
-              id="replicas"
-              name="replicas"
-              type="number"
-              min="1"
-              max="10"
-              value={payload.replicas}
-              onChange={(event) => updatePayload("replicas", Number(event.target.value))}
-              required
-            />
-          </Field>
-          <div className="sm:col-span-2">
-            <Button type="submit" disabled={mutation.isPending} data-testid="submit-app">
-              <Send className="mr-2 h-4 w-4" />
-              {mutation.isPending ? "Committing..." : "Commit app manifest"}
-            </Button>
-          </div>
-        </form>
-        {mutation.error && (
-          <p className="mt-5 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
-            {(mutation.error as Error).message}
-          </p>
-        )}
+        </CardHeader>
+        <CardContent>
+          <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
+            <Field label="Name" htmlFor="name">
+              <Input
+                id="name"
+                name="name"
+                value={payload.name}
+                onChange={(event) => updatePayload("name", event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Owner" htmlFor="owner">
+              <Input
+                id="owner"
+                name="owner"
+                value={payload.owner}
+                onChange={(event) => updatePayload("owner", event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Namespace" htmlFor="namespace">
+              <Input
+                id="namespace"
+                name="namespace"
+                value={payload.namespace}
+                onChange={(event) => updatePayload("namespace", event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Cluster" htmlFor="cluster">
+              <Select
+                id="cluster"
+                name="cluster"
+                value={payload.cluster}
+                onChange={(event) => updatePayload("cluster", event.target.value as Cluster)}
+              >
+                <option value="east">east</option>
+                <option value="west">west</option>
+              </Select>
+            </Field>
+            <Field label="Image" htmlFor="image" className="sm:col-span-2">
+              <Input
+                id="image"
+                name="image"
+                list="demo-images"
+                value={payload.image}
+                onChange={(event) => updatePayload("image", event.target.value)}
+                required
+              />
+              <datalist id="demo-images">
+                {demoImages.map((image) => (
+                  <option key={image} value={image} />
+                ))}
+              </datalist>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Demo images are loaded into both workload clusters during make up.
+              </p>
+            </Field>
+            <Field label="Port" htmlFor="port">
+              <Input
+                id="port"
+                name="port"
+                type="number"
+                min="1"
+                max="65535"
+                value={payload.port}
+                onChange={(event) => updatePayload("port", Number(event.target.value))}
+                required
+              />
+            </Field>
+            <Field label="Replicas" htmlFor="replicas">
+              <Input
+                id="replicas"
+                name="replicas"
+                type="number"
+                min="1"
+                max="10"
+                value={payload.replicas}
+                onChange={(event) => updatePayload("replicas", Number(event.target.value))}
+                required
+              />
+            </Field>
+            <div className="sm:col-span-2">
+              <Button type="submit" disabled={mutation.isPending} data-testid="submit-app">
+                <Send className="mr-2 h-4 w-4" />
+                {mutation.isPending ? "Committing..." : "Commit app manifest"}
+              </Button>
+            </div>
+          </form>
+          {mutation.error && (
+            <div className="mt-5 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+              {(mutation.error as Error).message}
+            </div>
+          )}
+        </CardContent>
       </Card>
 
       <div className="grid gap-6">
         <StatusPanel result={result} status={statusQuery.data} loading={statusQuery.isFetching} />
         <Card>
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-lg font-black">Recently onboarded</h3>
-            <Badge>{appsQuery.data?.length ?? 0} apps</Badge>
-          </div>
-          <div className="space-y-3" data-testid="apps-list">
-            {(appsQuery.data ?? []).slice(0, 6).map((app) => (
-              <AppRow key={`${app.cluster}-${app.id}`} app={app} />
-            ))}
-          </div>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-lg">Recently onboarded</CardTitle>
+              <Badge variant="secondary">{appsQuery.data?.length ?? 0} apps</Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2" data-testid="apps-list">
+              {(appsQuery.data ?? []).slice(0, 6).map((app) => (
+                <AppRow key={`${app.cluster}-${app.id}`} app={app} />
+              ))}
+            </div>
+          </CardContent>
         </Card>
       </div>
     </main>
@@ -345,43 +360,49 @@ function StatusPanel({
 }): JSX.Element {
   if (!result) {
     return (
-      <Card className="overflow-hidden bg-slate-950 text-white">
-        <div className="flex items-center gap-3">
-          <RadioTower className="h-6 w-6 text-amber-200" />
-          <h3 className="text-xl font-black">Sync watch</h3>
-        </div>
-        <p className="mt-4 text-sm leading-6 text-slate-300">
-          Submit an app to see the committed diff and Argo CD status poll here.
-        </p>
+      <Card className="border-primary/20 bg-primary/5">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3">
+            <RadioTower className="h-5 w-5 text-primary" />
+            <h3 className="text-lg font-semibold">Sync watch</h3>
+          </div>
+          <p className="mt-4 text-sm text-muted-foreground">
+            Submit an app to see the committed diff and Argo CD status poll here.
+          </p>
+        </CardContent>
       </Card>
     );
   }
 
   const running = status?.running ?? false;
   return (
-    <Card className="overflow-hidden">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-black">{result.app.name}</h3>
-          <p className="text-sm font-medium text-slate-500">{result.git.path}</p>
+    <Card>
+      <CardHeader>
+        <div className="flex items-start justify-between">
+          <div>
+            <CardTitle className="text-xl">{result.app.name}</CardTitle>
+            <p className="text-sm text-muted-foreground">{result.git.path}</p>
+          </div>
+          <Badge variant={running ? "success" : "warning"} data-testid="sync-status">
+            {running ? "Running" : loading ? "Polling" : status?.health_status ?? "Pending"}
+          </Badge>
         </div>
-        <Badge tone={running ? "good" : "warn"} data-testid="sync-status">
-          {running ? "Running" : loading ? "Polling" : status?.health_status ?? "Pending"}
-        </Badge>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Metric label="Sync" value={status?.sync_status ?? "Pending"} />
-        <Metric label="Health" value={status?.health_status ?? "Pending"} />
-        <Metric label="Argo app" value={status?.argocd_app ?? `app-${result.app.cluster}-${result.app.name}`} />
-      </div>
-      {status?.message && (
-        <p className="mt-4 rounded-2xl bg-slate-100 p-4 text-sm font-semibold text-slate-600">
-          {status.message}
-        </p>
-      )}
-      <pre className="mt-5 max-h-72 overflow-auto rounded-3xl bg-slate-950 p-4 text-xs leading-5 text-emerald-100">
-        {result.diff}
-      </pre>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Metric label="Sync" value={status?.sync_status ?? "Pending"} />
+          <Metric label="Health" value={status?.health_status ?? "Pending"} />
+          <Metric label="Argo app" value={status?.argocd_app ?? `app-${result.app.cluster}-${result.app.name}`} />
+        </div>
+        {status?.message && (
+          <div className="mt-4 rounded-lg border bg-muted p-4 text-sm">
+            {status.message}
+          </div>
+        )}
+        <pre className="mt-5 max-h-72 overflow-auto rounded-lg border bg-muted p-4 text-xs">
+          {result.diff}
+        </pre>
+      </CardContent>
     </Card>
   );
 }
@@ -423,107 +444,122 @@ function CatalogScreen({
   return (
     <main className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
       <Card>
-        <Badge>FR-3 catalog</Badge>
-        <h2 className="mt-3 text-3xl font-black tracking-[-0.04em]">Mesh catalog</h2>
-        <div className="mt-6 space-y-3" data-testid="catalog-list">
-          {(catalogQuery.data ?? []).map((item) => (
-            <button
-              key={item.app.id}
-              className="w-full rounded-3xl border border-slate-200 bg-white/75 p-4 text-left transition hover:-translate-y-0.5 hover:bg-white"
-              onClick={() => setSelectedId(item.app.id)}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-black">{item.app.name}</span>
-                <Badge tone={item.status === "synced" ? "good" : "warn"}>{item.status}</Badge>
-              </div>
-              <p className="mt-1 text-sm font-medium text-slate-500">
-                {item.app.owner} · {item.app.cluster}
-              </p>
-            </button>
-          ))}
-        </div>
+        <CardHeader>
+          <Badge variant="secondary">FR-3 catalog</Badge>
+          <CardTitle className="mt-3">Mesh catalog</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-2" data-testid="catalog-list">
+            {(catalogQuery.data ?? []).map((item) => (
+              <button
+                key={item.app.id}
+                className={`w-full rounded-lg border p-4 text-left transition-colors hover:bg-accent ${
+                  selectedId === item.app.id ? "border-primary bg-accent" : ""
+                }`}
+                onClick={() => setSelectedId(item.app.id)}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{item.app.name}</span>
+                  <Badge variant={item.status === "synced" ? "success" : "warning"}>
+                    {item.status}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {item.app.owner} · {item.app.cluster}
+                </p>
+              </button>
+            ))}
+          </div>
+        </CardContent>
       </Card>
       <Card>
         {selected ? (
           <>
-            <div className="flex items-start justify-between">
-              <div>
-                <Badge>{selected.app.cluster}</Badge>
-                <h3 className="mt-3 text-3xl font-black tracking-[-0.04em]">{selected.app.name}</h3>
+            <CardHeader>
+              <div className="flex items-start justify-between">
+                <div>
+                  <Badge variant="outline">{selected.app.cluster}</Badge>
+                  <CardTitle className="mt-3">{selected.app.name}</CardTitle>
+                </div>
+                <ShieldCheck className="h-6 w-6 text-muted-foreground" />
               </div>
-              <ShieldCheck className="h-9 w-9 text-teal-600" />
-            </div>
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <Metric label="Endpoint" value={`${selected.app.name}.${selected.app.namespace}.svc:${selected.app.port}`} />
-              <Metric label="Owner" value={selected.app.owner} />
-              <Metric label="Namespace" value={selected.app.namespace} />
-              <Metric label="Access requests" value={String(selected.requested_access_count)} />
-            </div>
-            <div className="mt-6 rounded-3xl border border-slate-200 bg-white/70 p-4">
-              <div className="flex items-center justify-between">
-                <h4 className="font-black">Current grants</h4>
-                <Badge>{grants.length} active</Badge>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Metric label="Endpoint" value={`${selected.app.name}.${selected.app.namespace}.svc:${selected.app.port}`} />
+                <Metric label="Owner" value={selected.app.owner} />
+                <Metric label="Namespace" value={selected.app.namespace} />
+                <Metric label="Access requests" value={String(selected.requested_access_count)} />
               </div>
-              <div className="mt-4 space-y-3">
-                {grants.length === 0 ? (
-                  <p className="text-sm font-semibold text-slate-500">
-                    No approved callers yet.
-                  </p>
-                ) : (
-                  grants.map((grant) => {
-                    const caller = appById.get(grant.caller_app_id);
-                    return (
-                      <div
-                        key={grant.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-100 p-3"
-                      >
-                        <div>
-                          <p className="font-black">
-                            {caller?.name ?? `app-${grant.caller_app_id}`}
-                          </p>
-                          <p className="text-sm font-semibold text-slate-500">
-                            {grant.path} on {grant.port}
-                          </p>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            revokeMutation.mutate({
-                              id: grant.id,
-                              comment: `Revoked by ${persona} from catalog`,
-                            })
-                          }
-                          disabled={revokeMutation.isPending}
+              <div className="mt-6 rounded-lg border bg-card p-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold">Current grants</h4>
+                  <Badge variant="secondary">{grants.length} active</Badge>
+                </div>
+                <div className="mt-4 space-y-2">
+                  {grants.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No approved callers yet.
+                    </p>
+                  ) : (
+                    grants.map((grant) => {
+                      const caller = appById.get(grant.caller_app_id);
+                      return (
+                        <div
+                          key={grant.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted p-3"
                         >
-                          <RotateCcw className="mr-2 h-4 w-4" />
-                          Revoke
-                        </Button>
-                      </div>
-                    );
-                  })
-                )}
+                          <div>
+                            <p className="font-semibold">
+                              {caller?.name ?? `app-${grant.caller_app_id}`}
+                            </p>
+                            <p className="text-sm text-muted-foreground">
+                              {grant.path} on {grant.port}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              revokeMutation.mutate({
+                                id: grant.id,
+                                comment: `Revoked by ${persona} from catalog`,
+                              })
+                            }
+                            disabled={revokeMutation.isPending}
+                          >
+                            <RotateCcw className="mr-2 h-4 w-4" />
+                            Revoke
+                          </Button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Button type="button" onClick={() => onRequestAccess(selected.app.id)}>
-                Request access to another app
-              </Button>
-              <a
-                className="inline-flex rounded-full bg-slate-950 px-5 py-3 text-sm font-black text-white"
-                href={`http://kiali.mesh.local/kiali/console/namespaces/${selected.app.namespace}`}
-              >
-                Open Kiali topology
-              </a>
-            </div>
-            {revokeMutation.error && (
-              <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
-                {(revokeMutation.error as Error).message}
-              </p>
-            )}
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Button type="button" onClick={() => onRequestAccess(selected.app.id)}>
+                  Request access to another app
+                </Button>
+                <a
+                  className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                  href={`http://kiali.mesh.local/kiali/console/namespaces/${selected.app.namespace}`}
+                >
+                  Open Kiali topology
+                </a>
+              </div>
+              {revokeMutation.error && (
+                <div className="mt-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+                  {(revokeMutation.error as Error).message}
+                </div>
+              )}
+            </CardContent>
           </>
         ) : (
-          <p>No catalog entries yet.</p>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">No catalog entries yet.</p>
+          </CardContent>
         )}
       </Card>
     </main>
@@ -642,203 +678,214 @@ function RequestsScreen({
 
   return (
     <main className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
-      <Card className="bg-slate-950 text-white">
-        <Badge className="bg-emerald-100 text-emerald-800">FR-4 access flow</Badge>
-        <h2 className="mt-3 text-3xl font-black tracking-[-0.04em]">Access Requests</h2>
-        <p className="mt-3 text-sm leading-6 text-slate-300">
-          Submit a request, approve it from the inbox, and the portal commits an
-          AuthorizationPolicy into the mesh-policies GitOps tree.
-        </p>
-        <form className="mt-6 grid gap-3" onSubmit={submit}>
-          <Field label="Caller app" htmlFor="caller-app">
-            <Select
-              id="caller-app"
-              value={payload.caller_app_id || ""}
-              onChange={(event) => updatePayload("caller_app_id", Number(event.target.value))}
-              required
-            >
-              <option value="" disabled>
-                Choose caller
-              </option>
-              {apps.map((app) => (
-                <option key={`caller-${app.id}`} value={app.id}>
-                  {app.name} ({app.cluster})
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Callee app" htmlFor="callee-app">
-            <Select
-              id="callee-app"
-              value={payload.callee_app_id || ""}
-              onChange={(event) => updatePayload("callee_app_id", Number(event.target.value))}
-              required
-            >
-              <option value="" disabled>
-                Choose callee
-              </option>
-              {apps.map((app) => (
-                <option key={`callee-${app.id}`} value={app.id}>
-                  {app.name} ({app.cluster})
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Port" htmlFor="access-port">
-              <Input
-                id="access-port"
-                type="number"
-                min="1"
-                max="65535"
-                value={payload.port}
-                onChange={(event) => updatePayload("port", Number(event.target.value))}
-                required
-              />
-            </Field>
-            <Field label="Path" htmlFor="access-path">
-              <Input
-                id="access-path"
-                value={payload.path}
-                onChange={(event) => updatePayload("path", event.target.value)}
-                required
-              />
-            </Field>
-          </div>
-          <Field label="Justification" htmlFor="access-justification">
-            <Textarea
-              id="access-justification"
-              value={payload.justification}
-              onChange={(event) => updatePayload("justification", event.target.value)}
-              required
-            />
-          </Field>
-          <Button
-            type="submit"
-            disabled={createMutation.isPending || payload.caller_app_id === payload.callee_app_id}
-            data-testid="submit-access-request"
-          >
-            <Send className="mr-2 h-4 w-4" />
-            {createMutation.isPending ? "Submitting..." : "Submit request"}
-          </Button>
-        </form>
-        {createMutation.error && (
-          <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
-            {(createMutation.error as Error).message}
+      <Card className="border-primary/20 bg-primary/5">
+        <CardHeader>
+          <Badge variant="success">FR-4 access flow</Badge>
+          <CardTitle className="mt-3">Access Requests</CardTitle>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Submit a request, approve it from the inbox, and the portal commits an
+            AuthorizationPolicy into the mesh-policies GitOps tree.
           </p>
-        )}
+        </CardHeader>
+        <CardContent>
+          <form className="mt-6 grid gap-3" onSubmit={submit}>
+            <Field label="Caller app" htmlFor="caller-app">
+              <Select
+                id="caller-app"
+                value={payload.caller_app_id || ""}
+                onChange={(event) => updatePayload("caller_app_id", Number(event.target.value))}
+                required
+              >
+                <option value="" disabled>
+                  Choose caller
+                </option>
+                {apps.map((app) => (
+                  <option key={`caller-${app.id}`} value={app.id}>
+                    {app.name} ({app.cluster})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Callee app" htmlFor="callee-app">
+              <Select
+                id="callee-app"
+                value={payload.callee_app_id || ""}
+                onChange={(event) => updatePayload("callee_app_id", Number(event.target.value))}
+                required
+              >
+                <option value="" disabled>
+                  Choose callee
+                </option>
+                {apps.map((app) => (
+                  <option key={`callee-${app.id}`} value={app.id}>
+                    {app.name} ({app.cluster})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Port" htmlFor="access-port">
+                <Input
+                  id="access-port"
+                  type="number"
+                  min="1"
+                  max="65535"
+                  value={payload.port}
+                  onChange={(event) => updatePayload("port", Number(event.target.value))}
+                  required
+                />
+              </Field>
+              <Field label="Path" htmlFor="access-path">
+                <Input
+                  id="access-path"
+                  value={payload.path}
+                  onChange={(event) => updatePayload("path", event.target.value)}
+                  required
+                />
+              </Field>
+            </div>
+            <Field label="Justification" htmlFor="access-justification">
+              <Textarea
+                id="access-justification"
+                value={payload.justification}
+                onChange={(event) => updatePayload("justification", event.target.value)}
+                required
+              />
+            </Field>
+            <Button
+              type="submit"
+              disabled={createMutation.isPending || payload.caller_app_id === payload.callee_app_id}
+              data-testid="submit-access-request"
+            >
+              <Send className="mr-2 h-4 w-4" />
+              {createMutation.isPending ? "Submitting..." : "Submit request"}
+            </Button>
+          </form>
+          {createMutation.error && (
+            <div className="mt-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+              {(createMutation.error as Error).message}
+            </div>
+          )}
+        </CardContent>
       </Card>
       <Card>
-        <h3 className="text-xl font-black">Inbox</h3>
-        <div className="mt-5 space-y-3" data-testid="requests-list">
-          {(requestsQuery.data ?? []).length === 0 ? (
-            <p className="rounded-3xl border border-dashed border-slate-300 p-6 text-sm font-semibold text-slate-500">
-              No requests yet.
-            </p>
-          ) : (
-            requestsQuery.data?.map((request) => {
-              const caller = appById.get(request.caller_app_id);
-              const callee = appById.get(request.callee_app_id);
-              const approvalComment = commentFor(request, `Approved by ${persona}`);
-              const denyComment = commentFor(request, `Denied by ${persona}`);
-              const revokeComment = commentFor(request, `Revoked by ${persona}`);
-              return (
-                <div
-                  key={request.id}
-                  className="rounded-3xl border border-slate-200 bg-white/75 p-4"
-                  data-testid="request-row"
-                >
-                <div className="flex items-center justify-between">
-                  <span className="font-black">
-                    {caller?.name ?? `app-${request.caller_app_id}`} to{" "}
-                    {callee?.name ?? `app-${request.callee_app_id}`}
-                  </span>
-                  <Badge tone={request.status === "APPROVED" ? "good" : "warn"}>
-                    {request.status}
-                  </Badge>
-                </div>
-                <p className="mt-2 text-sm font-semibold text-slate-500">
-                  Request #{request.id} · {request.path} on {request.port}
-                </p>
-                <p className="mt-2 text-sm text-slate-600">{request.justification}</p>
-                {request.decision_comment && (
-                  <p className="mt-2 rounded-2xl bg-slate-100 p-3 text-sm font-semibold text-slate-600">
-                    {request.decision_comment}
+        <CardHeader>
+          <CardTitle className="text-xl">Inbox</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-2" data-testid="requests-list">
+            {(requestsQuery.data ?? []).length === 0 ? (
+              <div className="rounded-lg border border-dashed p-6 text-center">
+                <p className="text-sm text-muted-foreground">No requests yet.</p>
+              </div>
+            ) : (
+              requestsQuery.data?.map((request) => {
+                const caller = appById.get(request.caller_app_id);
+                const callee = appById.get(request.callee_app_id);
+                const approvalComment = commentFor(request, `Approved by ${persona}`);
+                const denyComment = commentFor(request, `Denied by ${persona}`);
+                const revokeComment = commentFor(request, `Revoked by ${persona}`);
+                return (
+                  <div
+                    key={request.id}
+                    className="rounded-lg border bg-card p-4"
+                    data-testid="request-row"
+                  >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">
+                      {caller?.name ?? `app-${request.caller_app_id}`} to{" "}
+                      {callee?.name ?? `app-${request.callee_app_id}`}
+                    </span>
+                    <Badge variant={request.status === "APPROVED" ? "success" : "warning"}>
+                      {request.status}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Request #{request.id} · {request.path} on {request.port}
                   </p>
-                )}
-                <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
-                  <Input
-                    aria-label={`Decision comment for request ${request.id}`}
-                    value={decisionComments[request.id] ?? ""}
-                    placeholder={
-                      request.status === "APPROVED"
-                        ? "Revocation comment"
-                        : "Approval or denial comment"
-                    }
-                    onChange={(event) => updateDecisionComment(request.id, event.target.value)}
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    {request.status === "PENDING" && (
-                      <>
+                  <p className="mt-2 text-sm">{request.justification}</p>
+                  {request.decision_comment && (
+                    <div className="mt-2 rounded-lg border bg-muted p-3 text-sm">
+                      {request.decision_comment}
+                    </div>
+                  )}
+                  <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
+                    <Input
+                      aria-label={`Decision comment for request ${request.id}`}
+                      value={decisionComments[request.id] ?? ""}
+                      placeholder={
+                        request.status === "APPROVED"
+                          ? "Revocation comment"
+                          : "Approval or denial comment"
+                      }
+                      onChange={(event) => updateDecisionComment(request.id, event.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      {request.status === "PENDING" && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              approveMutation.mutate({
+                                id: request.id,
+                                comment: approvalComment,
+                              })
+                            }
+                            disabled={approveMutation.isPending}
+                          >
+                            <CheckCircle2 className="mr-2 h-4 w-4" />
+                            Approve
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              denyMutation.mutate({
+                                id: request.id,
+                                comment: denyComment,
+                              })
+                            }
+                            disabled={denyMutation.isPending}
+                          >
+                            <Ban className="mr-2 h-4 w-4" />
+                            Deny
+                          </Button>
+                        </>
+                      )}
+                      {request.status === "APPROVED" && (
                         <Button
                           type="button"
+                          variant="outline"
+                          size="sm"
                           onClick={() =>
-                            approveMutation.mutate({
+                            revokeMutation.mutate({
                               id: request.id,
-                              comment: approvalComment,
+                              comment: revokeComment,
                             })
                           }
-                          disabled={approveMutation.isPending}
+                          disabled={revokeMutation.isPending}
                         >
-                          <CheckCircle2 className="mr-2 h-4 w-4" />
-                          Approve
+                          <RotateCcw className="mr-2 h-4 w-4" />
+                          Revoke
                         </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            denyMutation.mutate({
-                              id: request.id,
-                              comment: denyComment,
-                            })
-                          }
-                          disabled={denyMutation.isPending}
-                        >
-                          <Ban className="mr-2 h-4 w-4" />
-                          Deny
-                        </Button>
-                      </>
-                    )}
-                    {request.status === "APPROVED" && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() =>
-                          revokeMutation.mutate({
-                            id: request.id,
-                            comment: revokeComment,
-                          })
-                        }
-                        disabled={revokeMutation.isPending}
-                      >
-                        <RotateCcw className="mr-2 h-4 w-4" />
-                        Revoke
-                      </Button>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-              );
-            })
+                );
+              })
+            )}
+          </div>
+          {(approveMutation.error || denyMutation.error || revokeMutation.error) && (
+            <div className="mt-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
+              {(
+                (approveMutation.error || denyMutation.error || revokeMutation.error) as Error
+              ).message}
+            </div>
           )}
-        </div>
-        {(approveMutation.error || denyMutation.error || revokeMutation.error) && (
-          <p className="mt-4 rounded-2xl bg-red-100 p-4 text-sm font-semibold text-red-700">
-            {(
-              (approveMutation.error || denyMutation.error || revokeMutation.error) as Error
-            ).message}
-          </p>
-        )}
+        </CardContent>
       </Card>
     </main>
   );
@@ -865,23 +912,23 @@ function Field({
 
 function Metric({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div className="rounded-3xl border border-slate-200 bg-white/70 p-4">
-      <p className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">{label}</p>
-      <p className="mt-2 break-words text-sm font-black text-slate-900">{value}</p>
+    <div className="rounded-lg border bg-card p-4">
+      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-2 break-words text-sm font-semibold">{value}</p>
     </div>
   );
 }
 
 function AppRow({ app }: { app: PortalApp }): JSX.Element {
   return (
-    <div className="flex items-center justify-between rounded-3xl border border-slate-200 bg-white/70 p-4">
+    <div className="flex items-center justify-between rounded-lg border bg-card p-4">
       <div>
-        <p className="font-black">{app.name}</p>
-        <p className="text-sm font-medium text-slate-500">
+        <p className="font-semibold">{app.name}</p>
+        <p className="text-sm text-muted-foreground">
           {app.cluster} · {app.owner}
         </p>
       </div>
-      <Activity className="h-5 w-5 text-teal-600" />
+      <Activity className="h-4 w-4 text-muted-foreground" />
     </div>
   );
 }
