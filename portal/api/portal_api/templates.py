@@ -109,6 +109,10 @@ def render_authorization_policy(
     callee: MeshPolicyApp,
     port: int,
     path: str,
+    required_scopes: str = "",
+    audiences: str = "",
+    methods: str = "",
+    token_mode: str = "none",
     decision_comment: str,
 ) -> str:
     policy_name = f"from-{caller.name}"
@@ -117,28 +121,82 @@ def render_authorization_policy(
     requested_path = yaml_quote(path)
     comment = yaml_quote(decision_comment)
     principal = yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/{caller.namespace}/sa/default")
-    principals = [principal]
+    principal_lines = f"              - {principal}"
+    ztunnel_principals = [principal]
     if callee.name == "pricing":
-        principals.extend(
-            [
-                yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/{callee.namespace}/sa/pricing-waypoint"),
-                yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/istio-system/sa/istio-eastwestgateway"),
-            ]
+        ztunnel_principals.append(
+            yaml_quote(f"{MESH_TRUST_DOMAIN}/ns/istio-system/sa/istio-eastwestgateway")
         )
-    principal_lines = "\n".join(f"              - {item}" for item in principals)
-    target_to = ""
-    if callee.name != "pricing":
-        target_to = f'''
+    ztunnel_principal_lines = "\n".join(f"              - {item}" for item in ztunnel_principals)
+    token_conditions = render_token_conditions(
+        required_scopes=required_scopes,
+        audiences=audiences,
+        token_mode=token_mode,
+    )
+    operation_block = render_operation_block(
+        methods=methods,
+        path=path,
+        port=port,
+        include_port=callee.name != "pricing",
+    )
+    forwarding_rule = ""
+    if callee.name == "pricing" and token_mode == "none":
+        waypoint_principal = yaml_quote(
+            f"{MESH_TRUST_DOMAIN}/ns/{callee.namespace}/sa/pricing-waypoint"
+        )
+        eastwest_gateway_principal = yaml_quote(
+            f"{MESH_TRUST_DOMAIN}/ns/istio-system/sa/istio-eastwestgateway"
+        )
+        forwarding_port = yaml_quote(str(port))
+        forwarding_rule = f"""
+    - from:
+        - source:
+            principals:
+              - {principal}
+              - {waypoint_principal}
+              - {eastwest_gateway_principal}
       to:
         - operation:
             ports:
-              - "{port}"'''
+              - {forwarding_port}"""
     target_ref_lines = "\n".join(
         f'''    - group: ""
       kind: Service
       name: {name}'''
         for name in waypoint_target_refs(callee)
     )
+    crosscluster_policy = ""
+    if callee.name == "pricing" and caller.cluster != callee.cluster and token_mode == "none":
+        local_cluster_service = f"{callee.name}-{callee.cluster}"
+        crosscluster_target_refs = "\n".join(
+            f'''    - group: ""
+      kind: Service
+      name: {name}'''
+            for name in [callee.name, local_cluster_service]
+        )
+        crosscluster_policy = f"""---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {policy_name}-crosscluster
+  namespace: {callee.namespace}
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/generated-by: portal-api
+    mesh-loop.dev/access-request-id: "{request_id}"
+  annotations:
+    mesh-loop.dev/caller: {caller_ref}
+    mesh-loop.dev/callee: {callee_ref}
+    mesh-loop.dev/requested-path: {requested_path}
+    mesh-loop.dev/decision-comment: {comment}
+    mesh-loop.dev/enforcement-layer: eastwest-forwarding
+spec:
+  targetRefs:
+{crosscluster_target_refs}
+  action: ALLOW
+  rules:
+    - {{}}
+"""
 
     return f"""apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -163,7 +221,9 @@ spec:
         - source:
             principals:
 {principal_lines}
-{target_to}
+{operation_block}
+{token_conditions}
+{forwarding_rule}
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -189,12 +249,67 @@ spec:
     - from:
         - source:
             principals:
-              - {principal}
+{ztunnel_principal_lines}
       to:
         - operation:
             ports:
               - "{port}"
-"""
+{crosscluster_policy}"""
+
+
+def split_csv_words(value: str) -> list[str]:
+    normalized = value.replace(",", " ")
+    return [item for item in (part.strip() for part in normalized.split()) if item]
+
+
+def render_token_conditions(*, required_scopes: str, audiences: str, token_mode: str) -> str:
+    conditions: list[tuple[str, list[str]]] = []
+    if token_mode != "none":
+        conditions.append(("request.auth.principal", ["*"]))
+    scope_values = split_csv_words(required_scopes)
+    if scope_values:
+        conditions.append(("request.auth.claims[scp]", scope_values))
+    audience_values = split_csv_words(audiences)
+    if audience_values:
+        conditions.append(("request.auth.audiences", audience_values))
+    if not conditions:
+        return ""
+
+    lines = ["      when:"]
+    for key, values in conditions:
+        lines.extend(
+            [
+                f"        - key: {key}",
+                "          values:",
+            ]
+        )
+        lines.extend(f"            - {yaml_quote(value)}" for value in values)
+    return "\n" + "\n".join(lines)
+
+
+def render_operation_block(*, methods: str, path: str, port: int, include_port: bool) -> str:
+    method_values = split_csv_words(methods)
+    if not method_values and path == "/" and not include_port:
+        return ""
+
+    lines = [
+        "      to:",
+        "        - operation:",
+    ]
+    if method_values:
+        lines.append("            methods:")
+        lines.extend(f"              - {yaml_quote(method.upper())}" for method in method_values)
+    if path != "/":
+        lines.extend(
+            [
+                "            paths:",
+                f"              - {yaml_quote(path)}",
+            ]
+        )
+    if include_port:
+        lines.append("            ports:")
+        lines.append(f"              - {yaml_quote(str(port))}")
+    return "\n" + "\n".join(lines)
 
 
 def render_diff(path: str, old: str | None, new: str) -> str:

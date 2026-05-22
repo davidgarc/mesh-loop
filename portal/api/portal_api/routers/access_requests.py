@@ -43,6 +43,10 @@ def create_access_request(
             AccessRequestModel.callee_app_id == payload.callee_app_id,
             AccessRequestModel.port == payload.port,
             AccessRequestModel.path == payload.path,
+            AccessRequestModel.required_scopes == payload.required_scopes,
+            AccessRequestModel.audiences == payload.audiences,
+            AccessRequestModel.methods == payload.methods,
+            AccessRequestModel.token_mode == payload.token_mode,
             AccessRequestModel.status.in_(
                 [AccessRequestStatus.pending, AccessRequestStatus.approved]
             ),
@@ -58,6 +62,11 @@ def create_access_request(
         callee_app_id=payload.callee_app_id,
         port=payload.port,
         path=payload.path,
+        required_scopes=payload.required_scopes,
+        audiences=payload.audiences,
+        methods=payload.methods,
+        token_mode=payload.token_mode,
+        propagate_user_token=payload.propagate_user_token,
         justification=payload.justification,
     )
     session.add(request)
@@ -93,6 +102,10 @@ def approve_access_request(
                 callee=target,
                 port=request.port,
                 path=request.path,
+                required_scopes=request.required_scopes,
+                audiences=request.audiences,
+                methods=request.methods,
+                token_mode=request.token_mode,
                 decision_comment=comment,
             )
             gitea.upsert_file(

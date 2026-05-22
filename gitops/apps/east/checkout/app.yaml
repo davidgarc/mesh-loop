@@ -84,3 +84,46 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: mesh-authz-ingress
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  gatewayClassName: istio
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: All
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: checkout-authz-demo
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /authz-demo
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: checkout
+          port: 8080
+          weight: 1

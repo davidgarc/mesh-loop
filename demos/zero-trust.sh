@@ -85,6 +85,16 @@ wait_for_http() {
   return 1
 }
 
+refresh_policy_apps() {
+  kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" annotate applications.argoproj.io \
+    -l mesh-loop.dev/generated-by=mesh-policies-appset \
+    argocd.argoproj.io/refresh=hard \
+    --overwrite >/dev/null 2>&1 || true
+  kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" annotate applicationset mesh-loop-policies \
+    argocd.argoproj.io/application-set-refresh=true \
+    "mesh-loop.dev/reconcile-at=$(date +%s)" --overwrite >/dev/null 2>&1 || true
+}
+
 wait_for_policy_present() {
   local policy="$1"
   local cluster="${2:-east}"
@@ -328,6 +338,7 @@ inventory_id="$(app_id "${apps_json}" inventory east)"
 
 assert_gitea_file_present "${APPROVED_POLICY_PATH}"
 assert_gitea_file_present "${APPROVED_POLICY_PATH_WEST}"
+refresh_policy_apps
 wait_for_policy_present from-checkout east
 wait_for_policy_present from-checkout west
 wait_for_pricing_allowed

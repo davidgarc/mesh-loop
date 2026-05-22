@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from portal_api.config import get_settings
@@ -20,7 +20,29 @@ def init_db() -> None:
     from portal_api.models import AppModel
 
     Base.metadata.create_all(bind=engine)
+    ensure_phase14_columns()
     seed_sample_apps(AppModel)
+
+
+def ensure_phase14_columns() -> None:
+    inspector = inspect(engine)
+    if "access_requests" not in inspector.get_table_names():
+        return
+
+    existing = {column["name"] for column in inspector.get_columns("access_requests")}
+    additions = {
+        "required_scopes": "ALTER TABLE access_requests ADD COLUMN required_scopes VARCHAR DEFAULT ''",
+        "audiences": "ALTER TABLE access_requests ADD COLUMN audiences VARCHAR DEFAULT ''",
+        "methods": "ALTER TABLE access_requests ADD COLUMN methods VARCHAR DEFAULT ''",
+        "token_mode": "ALTER TABLE access_requests ADD COLUMN token_mode VARCHAR DEFAULT 'none'",
+        "propagate_user_token": (
+            "ALTER TABLE access_requests ADD COLUMN propagate_user_token BOOLEAN DEFAULT 0"
+        ),
+    }
+    with engine.begin() as connection:
+        for name, statement in additions.items():
+            if name not in existing:
+                connection.execute(text(statement))
 
 
 def seed_sample_apps(app_model: type) -> None:

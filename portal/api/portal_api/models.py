@@ -48,6 +48,11 @@ class AccessRequestModel(Base):
     port: Mapped[int]
     path: Mapped[str]
     justification: Mapped[str]
+    required_scopes: Mapped[str] = mapped_column(default="")
+    audiences: Mapped[str] = mapped_column(default="")
+    methods: Mapped[str] = mapped_column(default="")
+    token_mode: Mapped[str] = mapped_column(default="none")
+    propagate_user_token: Mapped[bool] = mapped_column(default=False)
     status: Mapped[AccessRequestStatus] = mapped_column(default=AccessRequestStatus.pending)
     decision_comment: Mapped[str | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(

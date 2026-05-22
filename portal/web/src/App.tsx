@@ -578,6 +578,11 @@ function RequestsScreen({
     callee_app_id: 0,
     port: 8080,
     path: "/whoami",
+    required_scopes: "",
+    audiences: "",
+    methods: "",
+    token_mode: "none",
+    propagate_user_token: false,
     justification: "Checkout needs pricing for order totals.",
   });
   const [decisionComments, setDecisionComments] = useState<Record<number, string>>({});
@@ -744,6 +749,56 @@ function RequestsScreen({
                 />
               </Field>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Token mode" htmlFor="token-mode">
+                <Select
+                  id="token-mode"
+                  value={payload.token_mode}
+                  onChange={(event) =>
+                    updatePayload(
+                      "token_mode",
+                      event.target.value as AccessRequestPayload["token_mode"],
+                    )
+                  }
+                >
+                  <option value="none">none</option>
+                  <option value="user-jwt">user JWT</option>
+                  <option value="github-actions">GitHub Actions OIDC</option>
+                </Select>
+              </Field>
+              <Field label="Methods" htmlFor="access-methods">
+                <Input
+                  id="access-methods"
+                  value={payload.methods}
+                  placeholder="GET POST"
+                  onChange={(event) => updatePayload("methods", event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Required scopes" htmlFor="required-scopes">
+              <Input
+                id="required-scopes"
+                value={payload.required_scopes}
+                placeholder="pricing:read inventory:read"
+                onChange={(event) => updatePayload("required_scopes", event.target.value)}
+              />
+            </Field>
+            <Field label="Audiences" htmlFor="access-audiences">
+              <Input
+                id="access-audiences"
+                value={payload.audiences}
+                placeholder="mesh-loop-pricing mesh-loop-inventory"
+                onChange={(event) => updatePayload("audiences", event.target.value)}
+              />
+            </Field>
+            <label className="flex items-center gap-3 rounded-md border bg-background p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={payload.propagate_user_token}
+                onChange={(event) => updatePayload("propagate_user_token", event.target.checked)}
+              />
+              Propagate original user token downstream
+            </label>
             <Field label="Justification" htmlFor="access-justification">
               <Textarea
                 id="access-justification"
@@ -803,6 +858,13 @@ function RequestsScreen({
                   <p className="mt-2 text-sm text-muted-foreground">
                     Request #{request.id} · {request.path} on {request.port}
                   </p>
+                  {request.token_mode !== "none" && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {request.token_mode} · scopes: {request.required_scopes || "none"} ·
+                      audiences: {request.audiences || "none"} · methods:{" "}
+                      {request.methods || "any"}
+                    </p>
+                  )}
                   <p className="mt-2 text-sm">{request.justification}</p>
                   {request.decision_comment && (
                     <div className="mt-2 rounded-lg border bg-muted p-3 text-sm">

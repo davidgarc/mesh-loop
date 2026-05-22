@@ -3,10 +3,12 @@ LOG_DIR := .logs
 
 .PHONY: help doctor up demo demo-hosts creds status pause resume reset-demo down nuke \
 	demo-zero-trust demo-failover demo-shift-90-10 demo-shift-50-50 \
-	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
+	demo-shift-0-100 demo-call-trace demo-jwt-scope demo-job-token smoke \
+	acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
-	acceptance-phase10 acceptance-phase11
+	acceptance-phase10 acceptance-phase11 acceptance-phase12 acceptance-phase13 \
+	acceptance-phase14 acceptance-phase15
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -87,6 +89,12 @@ demo-shift-0-100: ## Apply 0/100 east/west traffic weights.
 demo-call-trace: ## Show repeated /whoami results from checkout.
 	$(call run_logged,bash demos/failover.sh trace)
 
+demo-jwt-scope: ## Run end-user JWT/OAuth scope authorization demo.
+	$(call run_logged,bash demos/jwt-scope.sh)
+
+demo-job-token: ## Run machine-to-machine GitHub Actions-like OIDC demo.
+	$(call run_logged,bash demos/job-token.sh)
+
 smoke: ## Run smoke tests.
 	@tests/smoke.sh
 
@@ -125,3 +133,15 @@ acceptance-phase10: ## Run Phase 10 acceptance checks.
 
 acceptance-phase11: ## Run Phase 11 acceptance checks.
 	@tests/acceptance/phase11.sh
+
+acceptance-phase12: ## Run Phase 12 acceptance checks.
+	@tests/acceptance/phase12.sh
+
+acceptance-phase13: ## Run Phase 13 acceptance checks.
+	@tests/acceptance/phase13.sh
+
+acceptance-phase14: ## Run Phase 14 acceptance checks.
+	@tests/acceptance/phase14.sh
+
+acceptance-phase15: ## Run Phase 15 acceptance checks.
+	@tests/acceptance/phase15.sh

@@ -124,6 +124,14 @@ runtime Gitea and recreates the portal database; `pause`/`resume` preserve
 state and restore demo links; `down`/`nuke` remove host, container, network,
 image, and `.demo` artifacts.
 
+Phases 12-15 add request-token authorization. A demo-only `mesh-token-issuer`
+publishes JWKS and mints user and GitHub Actions-like OIDC fixtures. End-user
+traffic enters through the east `mesh-authz-ingress` Gateway, checkout forwards
+the original bearer token, downstream waypoints revalidate scopes, and
+inventory performs a small tenant/customer authorization check in app code. The
+machine-token demo uses the same ingress Gateway to validate fake GitHub
+Actions repository/ref/environment claims before routing to pricing.
+
 ```mermaid
 flowchart LR
   GitHub[Project repo] --> Bootstrap[Bootstrap scripts]
@@ -272,3 +280,12 @@ Services.
 | Status | `infra/bootstrap/status.sh` (`make status`) | One-screen health summary: Argo CD app counts, ambient namespaces per cluster, east-west gateway state, portal DB rows, URL reachability, traffic-gen rate. `VERBOSE=1` prints the full kubectl-get dump. |
 | Reset script | `infra/bootstrap/reset-demo.sh` | Re-seeds runtime Gitea from local `gitops/`, clears/reseeds the portal DB, refreshes Argo CD, and verifies scene-zero apps, policies, traffic-gen, and the ingress stack. |
 | Lifecycle cleanup | `pause`, `resume`, `down`, `nuke` | Stop/restart Kind containers around sleep cycles; remove demo host aliases, images, and Docker networks on teardown. |
+
+## Phase 14/15 Token Authorization
+
+| Component | Location | Notes |
+| --- | --- | --- |
+| Token issuer | `apps/token-issuer`, `gitops/apps/<cluster>/authz-system/` | Publishes JWKS and mints deterministic user and GitHub Actions-like JWT fixtures. |
+| End-user JWT demo | `demos/jwt-scope.sh` | Commits ingress, pricing, and inventory JWT policies to runtime Gitea and validates positive and negative scope/propagation cases. |
+| Machine-token demo | `demos/job-token.sh` | Commits GitHub Actions-like OIDC policies and validates repository owner, repository, ref, environment, audience, and machine scope claims. |
+| Authorization docs | `docs/authorization-roadmap.md`, `docs/decisions/0007-token-authorization-layers.md` | Defines the service mesh vs API gateway capability map and the production token-exchange hardening note. |

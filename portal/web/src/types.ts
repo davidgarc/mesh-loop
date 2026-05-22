@@ -49,6 +49,11 @@ export type AccessRequest = {
   callee_app_id: number;
   port: number;
   path: string;
+  required_scopes: string;
+  audiences: string;
+  methods: string;
+  token_mode: "none" | "user-jwt" | "github-actions" | string;
+  propagate_user_token: boolean;
   justification: string;
   status: string;
   decision_comment: string | null;
@@ -61,6 +66,11 @@ export type AccessRequestPayload = {
   callee_app_id: number;
   port: number;
   path: string;
+  required_scopes: string;
+  audiences: string;
+  methods: string;
+  token_mode: "none" | "user-jwt" | "github-actions";
+  propagate_user_token: boolean;
   justification: string;
 };
 

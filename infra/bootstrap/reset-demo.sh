@@ -63,9 +63,11 @@ reset_portal_db() {
 
 wait_for_scene_zero() {
   local apps=(
+    app-east-authz-system
     app-east-checkout
     app-east-inventory
     app-east-pricing
+    app-west-authz-system
     app-west-inventory
     app-west-pricing
     east-traffic-gen
@@ -87,7 +89,7 @@ wait_for_scene_zero() {
     kubectl --context kind-mgmt -n "${ARGOCD_NAMESPACE}" get application \
       -l mesh-loop.dev/generated-by=apps-appset \
       -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
-      grep -Ev '^app-(east-(checkout|inventory|pricing)|west-(inventory|pricing))$' || true
+      grep -Ev '^app-(east-(authz-system|checkout|inventory|pricing)|west-(authz-system|inventory|pricing))$' || true
   )"
   if [[ -n "${unexpected_apps}" ]]; then
     printf '%s\n' "${unexpected_apps}" >&2

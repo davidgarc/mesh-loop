@@ -1,0 +1,67 @@
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: pricing-user-jwt
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+    - group: ""
+      kind: Service
+      name: pricing-east
+    - group: ""
+      kind: Service
+      name: pricing-west
+  jwtRules:
+    - issuer: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/mesh-loop-user-idp"
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/.well-known/jwks.json"
+      audiences:
+        - mesh-loop-pricing
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-user-scope
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+    - group: ""
+      kind: Service
+      name: pricing-east
+    - group: ""
+      kind: Service
+      name: pricing-west
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "mesh.local/ns/checkout/sa/default"
+      to:
+        - operation:
+            methods:
+              - GET
+            paths:
+              - /price
+      when:
+        - key: request.auth.principal
+          values:
+            - "*"
+        - key: request.auth.claims[scp]
+          values:
+            - pricing:read
+        - key: request.auth.audiences
+          values:
+            - mesh-loop-pricing
+

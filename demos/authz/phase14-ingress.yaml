@@ -1,0 +1,68 @@
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: checkout-user-jwt
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  jwtRules:
+    - issuer: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/mesh-loop-user-idp"
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/.well-known/jwks.json"
+      audiences:
+        - mesh-loop-checkout
+      forwardOriginalToken: true
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: authz-gateway-default-deny
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  action: ALLOW
+  rules: []
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: checkout-user-scope
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            methods:
+              - GET
+            paths:
+              - /authz-demo
+      when:
+        - key: request.auth.principal
+          values:
+            - "*"
+        - key: request.auth.claims[scp]
+          values:
+            - checkout:order
+        - key: request.auth.audiences
+          values:
+            - mesh-loop-checkout
+

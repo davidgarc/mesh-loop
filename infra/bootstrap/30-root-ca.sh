@@ -14,8 +14,19 @@ WEST_SECRET="${CERTS_DIR}/intermediates/west-cacerts.yaml"
 
 sync_cluster_secret_paths() {
   mkdir -p "${ROOT_DIR}/gitops/platform/east/cacerts" "${ROOT_DIR}/gitops/platform/west/cacerts"
-  cp "${EAST_SECRET}" "${ROOT_DIR}/gitops/platform/east/cacerts/cacerts.yaml"
-  cp "${WEST_SECRET}" "${ROOT_DIR}/gitops/platform/west/cacerts/cacerts.yaml"
+  sync_cluster_secret_path "${EAST_SECRET}" "${ROOT_DIR}/gitops/platform/east/cacerts/cacerts.yaml"
+  sync_cluster_secret_path "${WEST_SECRET}" "${ROOT_DIR}/gitops/platform/west/cacerts/cacerts.yaml"
+}
+
+sync_cluster_secret_path() {
+  local source="$1"
+  local destination="$2"
+
+  if [[ -f "${destination}" && ! -w "${destination}" ]]; then
+    log "Keeping existing non-writable generated CA manifest ${destination}"
+    return 0
+  fi
+  cp "${source}" "${destination}"
 }
 
 if [[ -f "${ROOT_SECRET}" && -f "${EAST_SECRET}" && -f "${WEST_SECRET}" ]]; then
