@@ -4,7 +4,7 @@
 **Owner:** David, Principal Architect, Infrastructure Architecture & Engineering
 **Audience for artifact:** Tech executives
 **Audience for build:** A coding agent (e.g., Claude Code) working phase-by-phase
-**Status:** Draft v1 — ready for coding agent
+**Status:** v1 implemented through Phase 11; v2 authorization extension planning
 
 ---
 
@@ -60,6 +60,9 @@ The single guiding narrative the build must serve. All features exist to make th
 >
 > **Scene 6 — "Traffic is a control plane, not a config file."**
 > Presenter applies waypoint-backed `HTTPRoute` presets weighting `pricing` 90/10 east/west, then 50/50, then 0/100. The Grafana traffic panel tracks it in real time. "This is how blue/green, canary, region migration, and failover all become the *same* primitive."
+
+> **Scene 7 — "Gateway-style authorization, inside the mesh."**
+> Presenter calls `pricing` three ways from the same approved service path: no token, a valid JWT without `pricing:read`, and a valid JWT with `pricing:read`. The first two are denied at the waypoint; the third succeeds. Then a `job-runner` workload repeats the pattern with a machine token, followed by a `/premium/*` request delegated to OPA. "The gateway pattern was never just about where traffic enters. It was about consistently enforcing who, what token, what scope, and what policy. For internal APIs, the mesh can move that control point next to the service."
 
 Every feature in this PRD must map back to one of these scenes. If it doesn't, cut it.
 
@@ -142,6 +145,91 @@ The demo must be explicit about the ambient data-plane boundary:
 - **Traffic-shift route shape.** The `demo-shift-*` presets must reconcile a Gateway API `HTTPRoute` attached to the canonical `pricing` Service (`parentRefs.kind: Service`, `parentRefs.name: pricing`) with weighted `backendRefs` for the cluster-specific backends (`pricing-east`, `pricing-west`). The route is accepted and enforced by the `pricing-waypoint`; it is not enforced by ztunnel.
 - **Fail-fast verification.** The traffic-shift and failover scripts must fail before reporting success if the waypoint is missing, the services are not enrolled to the waypoint, the waypoint is not `Programmed`, the `HTTPRoute` is not accepted by the `pricing` Service parent, or sampled `/whoami` responses do not show the expected east/west split within tolerance.
 
+### 4.9 API-gateway-equivalent request authorization
+
+The v2 authorization story extends the existing service-identity model with request-identity and policy-engine enforcement. The target narrative is not "a mesh replaces every API gateway everywhere." It is: **for east-west service calls, the mesh can enforce the same core request authorization controls that teams commonly associate with API gateways, while keeping service-to-service identity and L7 policy close to the workload.**
+
+The demo will show four layers, each with a clear job:
+
+1. **Workload identity and transport security — already implemented.** ztunnel enforces mTLS, SPIFFE workload identity, and L4 default-deny. This answers "which workload is calling which service?"
+2. **Native JWT validation and scope authorization.** A waypoint-scoped `RequestAuthentication` validates JWT access tokens from a configured issuer/JWKS/audience. A waypoint-scoped `AuthorizationPolicy` then matches token claims such as `request.auth.claims[scope]`, `request.auth.claims[permission]`, `request.auth.audiences`, or `request.auth.principal` alongside the caller's SPIFFE principal, HTTP method, path, and host. This answers "does this request token allow this operation?"
+3. **Machine/job token validation.** Any job token that is a JWT and has a discoverable or configured JWKS can use the same native path. The demo will use a local OIDC-style issuer to mint short-lived machine tokens for a `job-runner` workload. If a real enterprise token is opaque and requires introspection, the native Istio path is not enough; use external authorization.
+4. **External policy decision point.** A waypoint-scoped `AuthorizationPolicy` with `action: CUSTOM` delegates selected requests to an Envoy `ext_authz` provider. The provider can be OPA/Rego, a custom CEL-like evaluator, `oauth2-proxy`, or a house-built authorization service. This answers "does enterprise policy allow this request after evaluating claims, headers, workload identity, app metadata, and contextual rules?"
+
+Recommended demo posture:
+
+- **Use native Istio first** for issuer, audience, expiration, signature, scope, method, path, and caller-service checks. These are fast, declarative, GitOps-friendly, and enough to mirror many API gateway OAuth scope policies.
+- **Use external authorization second** for complex ABAC/ReBAC, centralized policy ownership, entitlement lookups, token introspection, consent/step-up checks, or policies that must be authored in Rego/CEL rather than in `AuthorizationPolicy`.
+- **Keep a gateway in the architecture where it is still the right tool**: public north-south entry, OIDC browser login, API keys, developer portal, monetization, quotas/rate limits, request/response transformation, partner onboarding, and API lifecycle management. The mesh proposal is strongest for internal service-to-service APIs and internal job-to-service calls.
+- **Fail closed.** Default-deny remains the baseline at ztunnel and waypoint. Request-token checks are positive-match allow rules, not broad negative-match deny rules.
+- **Preserve defense in depth.** A request may need both a trusted workload principal and a valid token scope. A stolen token from the wrong workload should not be enough; a trusted workload without the required token should not be enough for endpoints marked token-protected.
+- **Avoid raw EnvoyFilter as the main demo path.** Envoy supports advanced RBAC and CEL-style expressions, but the maintainable enterprise path is Istio APIs plus a named external authorizer. EnvoyFilter/Wasm can be mentioned as advanced escape hatches, not the proposed standard.
+
+Example native scope policy shape for the future implementation:
+
+```yaml
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: pricing-jwt
+  namespace: pricing
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+  jwtRules:
+    - issuer: "https://issuer.mesh-loop.local"
+      audiences: ["pricing.internal"]
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local/.well-known/jwks.json"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-read-scope
+  namespace: pricing
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "mesh.local/ns/checkout/sa/default"
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/price", "/whoami"]
+      when:
+        - key: request.auth.claims[scope]
+          values: ["pricing:read"]
+```
+
+Example external policy-engine shape:
+
+```yaml
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-premium-external-authz
+  namespace: pricing
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+  action: CUSTOM
+  provider:
+    name: mesh-loop-opa
+  rules:
+    - to:
+        - operation:
+            paths: ["/premium/*"]
+```
+
 ---
 
 ## 5. Functional requirements
@@ -215,6 +303,52 @@ Additional requirements:
 
 - `make reset-demo` wipes the portal DB, the `gitops/apps/` and `gitops/mesh-policies/` trees, re-pushes a clean baseline, and lets ArgoCD reconcile back to scene-zero. Lets you run the demo twice in a row without recreating clusters.
 
+### FR-9 — End-user JWT/OAuth scope authorization demo
+
+- The platform includes a local, demo-only OAuth/OIDC token issuer with JWKS discovery. It can mint short-lived end-user JWTs with claims such as `iss`, `sub`, `aud`, `scope` or `scp`, `groups`, `tenant`, `customer_id`, and `entitlements`.
+- The public entry path is `client -> ingress gateway -> checkout`. The ingress gateway has `RequestAuthentication` and `AuthorizationPolicy` resources that validate issuer, audience, signature, expiry, and required edge scopes such as `checkout:order`.
+- The ingress JWT rule keeps the original token for the upstream request so `checkout` can receive the bearer token. In Istio terms, this requires `forwardOriginalToken: true`; otherwise the token is not available to the application for downstream propagation.
+- `checkout` forwards the original user bearer token when it calls downstream services such as `pricing` or `inventory`.
+- Downstream services that need user-context authorization have waypoint-scoped `RequestAuthentication` and `AuthorizationPolicy` resources. For example, `pricing` can require both source principal `mesh.local/ns/checkout/sa/default` and scope `pricing:read` on `/price`.
+- At least one downstream app performs simple application-level authorization using the same user token. Example: `inventory` validates the JWT or consumes carefully controlled verified claims and only returns customer-specific inventory when `tenant` and `customer_id` claims match the requested resource.
+- The portal can generate a token-aware grant that combines workload principal, HTTP method/path, audience, and one or more required scopes.
+- Phase 14 must follow Istio security best practices:
+  - `RequestAuthentication` is never treated as sufficient by itself; every protected path also has an `AuthorizationPolicy` that positively requires a valid `requestPrincipal`, expected claims, method, and path.
+  - Authorization policies use default-deny plus `ALLOW` rules with positive matching whenever practical.
+  - Ambient L7 JWT/path/method checks are attached with `targetRefs` to the ingress `Gateway` or enrolled downstream `Service`; selector-based L7 policy is not used for waypoint enforcement.
+  - The demo uses one token location, the `Authorization: Bearer` header, because Istio does not support multiple simultaneous token locations deterministically.
+  - The application-level authorization check uses Option A: validate the original forwarded JWT against JWKS before trusting user claims. Do not use `outputClaimToHeaders` in the demo path. If a future variant uses claim headers, those headers must be treated as mesh-internal verified context only and must not be accepted from untrusted direct callers.
+  - The demo forwards the original user token to make propagation visible. Token exchange at the mesh edge into a short-lived, limited-scope internal token is documented as production hardening, but is intentionally out of scope for the Phase 14 demo.
+- Demo script `make demo-jwt-scope` proves:
+  - no token at ingress -> denied;
+  - invalid issuer/audience/signature -> denied;
+  - valid token without required edge scope -> denied at ingress;
+  - valid token with edge scope reaches `checkout`;
+  - `checkout` downstream call without forwarding the token -> denied at the downstream waypoint;
+  - forwarded valid token without downstream scope -> denied at the downstream waypoint;
+  - forwarded valid token with downstream scope from approved `checkout` workload -> allowed;
+  - forwarded valid token from an unapproved workload -> denied even if the scope is valid;
+  - forwarded valid token passes mesh checks but fails app-level tenant/customer authorization -> app returns a domain-level 403.
+- Kiali/Grafana or structured logs show the denial reason class: ingress missing/invalid JWT, missing scope, downstream source-principal mismatch, downstream missing scope, or app-level authorization denial.
+
+### FR-10 — Job token authorization demo
+
+- Add a fake external CI runner that simulates GitHub Actions calling an in-mesh service through the ingress gateway.
+- The local token issuer includes a GitHub Actions-like OIDC mode. It publishes JWKS and mints signed JWTs with claims modeled after GitHub workflow identity: `iss`, `aud`, `sub`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `job_workflow_ref`, `run_id`, `run_attempt`, `actor`, and `environment`.
+- `make demo-job-token` proves that an external machine token can be validated at the gateway/waypoint L7 enforcement point and authorized by policy without adding token-parsing code to `pricing`.
+- The positive case requires a token from the trusted fake GitHub Actions issuer, an expected audience, an approved `repository_owner`, an approved `repository`, an approved `ref` or `environment`, and the required API scope.
+- Negative cases include wrong audience, wrong repository owner, wrong branch/environment, missing scope, expired token, and direct in-mesh call that tries to bypass the gateway-only external-job policy.
+- The PRD must explicitly document the production decision point: JWT/OIDC job tokens with JWKS use `RequestAuthentication`; opaque job tokens or tokens needing online introspection use external authorization.
+
+### FR-11 — External policy engine demo
+
+- Deploy a GitOps-managed external authorizer in both workload clusters or in a shared reachable namespace. The default implementation is OPA using the Envoy external authorization API.
+- Configure `istiod` mesh config with a named `extensionProviders` entry, for example `mesh-loop-opa`.
+- Add a portal policy mode that writes `AuthorizationPolicy` resources with `action: CUSTOM` for selected routes.
+- Policy input must include request method/path/headers, validated JWT claims where available, source SPIFFE principal, destination service, namespace, and app metadata where practical.
+- `make demo-opa-authz` proves a Rego policy can allow and deny requests based on a combination of JWT scope, workload identity, path, and an app metadata rule.
+- Add an ADR that compares OPA/Rego with a CEL-like custom authorizer. The recommended implementation path is OPA first, with CEL-like policy as a swappable provider behind the same `ext_authz` contract if the enterprise has a CEL policy standard.
+
 ---
 
 ## 6. Non-functional requirements
@@ -235,6 +369,8 @@ Additional requirements:
 | Cluster runtime | Kind | ≥ 0.24 | 1 control plane + 1 worker per cluster |
 | Kubernetes | v1.31+ | | matches Istio 1.29 support matrix |
 | Service mesh | Istio | **1.29.x** | ambient profile; multi-network multicluster Beta |
+| Token validation | Istio `RequestAuthentication` + `AuthorizationPolicy` | mesh version | waypoint-scoped JWT validation and claim/scope authorization |
+| Policy engine | OPA external authorization | pinned image | v2 default for `ext_authz`; CEL-like authorizer evaluated as an optional provider |
 | GitOps | ArgoCD | v2.12+ | |
 | Git server | Gitea | latest | single container on `mgmt` |
 | LoadBalancer | MetalLB | latest | L2 mode |
@@ -341,57 +477,118 @@ mesh-loop/
 
 The agent should deliver in phases. Each phase has an **acceptance test** that must pass before moving on.
 
-### Phase 0 — Repo scaffold
+### Phase 0 — Repo scaffold — **Completed**
 - Create repo structure above. Populate `Makefile` with all target names as no-op echoes, including the full lifecycle set from FR-1 (`doctor`, `up`, `demo`, `status`, `pause`, `resume`, `reset-demo`, `down`, `nuke`). Write stub `README.md`.
 - **Acceptance:** `make help` lists all targets; `tree -L 2` matches the layout; each `make <target>` prints a "not implemented yet" banner and exits 0.
 
-### Phase 1 — Kind + MetalLB
+### Phase 1 — Kind + MetalLB — **Completed**
 - Bootstrap scripts `00-kind.sh`, `10-metallb.sh`. Three clusters on three Docker networks. MetalLB pool auto-derived from Docker subnet.
 - **Acceptance:** all three `kubectl --context kind-<name>` are live; a sample `Service type=LoadBalancer` gets an external IP on each cluster.
 
-### Phase 2 — Gitea + root CA
+### Phase 2 — Gitea + root CA — **Completed**
 - Gitea running on `mgmt` with a seeded `gitops` repo containing the initial tree committed from local `gitops/`. Root CA generated and stored as a `Secret` in the repo (yaml), with a job that creates per-cluster intermediates.
 - **Acceptance:** `git clone http://gitea.local/mesh/gitops` from inside the `mgmt` cluster works; a test cert signed by an intermediate validates against the root.
 
-### Phase 3 — ArgoCD + cluster registration
+### Phase 3 — ArgoCD + cluster registration — **Completed**
 - ArgoCD installed on `mgmt`. `east` and `west` registered as managed clusters. Root "app of apps" applied.
 - **Acceptance:** ArgoCD UI shows the root app synced; it has no children yet (platform ApplicationSets exist but target empty directories).
 
-### Phase 4 — Platform via GitOps (single cluster first)
+### Phase 4 — Platform via GitOps (single cluster first) — **Completed**
 - Fill in `gitops/platform/*`. Install Istio ambient, cert-manager, observability on `east` only via ApplicationSet. Validate.
 - **Acceptance:** namespace `istio-system` on `east` has `istiod`, `ztunnel`, `istio-cni` running; Kiali reachable; a test namespace labeled `istio.io/dataplane-mode=ambient` gets ztunnel-brokered mTLS between two pods.
 
-### Phase 5 — Multi-cluster ambient
+### Phase 5 — Multi-cluster ambient — **Completed**
 - Extend to `west`. Install east-west gateways on both. Configure remote secrets so each istiod trusts the other. Confirm ambient multi-network multicluster per Istio 1.29 docs.
 - **Acceptance:** a client pod on `east` can reach a service that *only* exists on `west` via its in-cluster DNS name (the mesh transparently routes through east-west gateways). Kiali shows the cross-cluster edge.
 
-### Phase 6 — Sample apps deployed via GitOps
+### Phase 6 — Sample apps deployed via GitOps — **Completed**
 - `pricing` and `inventory` running on both `east` and `west`. `checkout` only on `east`. `pricing` includes the waypoint prerequisites from §4.8 in both clusters.
 - **Acceptance:** `checkout`'s `/whoami` endpoint is reachable via MetalLB IP; apps have ambient labels; Kiali sees them; `pricing-waypoint` is present, `Programmed`, globally discoverable, and `Service/pricing` is enrolled to it in both clusters.
 
-### Phase 7 — Portal backend
+### Phase 7 — Portal backend — **Completed**
 - FastAPI app, SQLite, Gitea client, YAML templates, routers for `apps`, `access-requests`, `catalog`.
 - **Acceptance:** `curl -XPOST /apps` with a sample payload commits a YAML to Gitea on the right branch/path; `GET /apps` lists it.
 
-### Phase 8 — Portal frontend
+### Phase 8 — Portal frontend — **Completed**
 - React SPA with three screens. Persona switcher.
 - **Acceptance:** end-to-end manual test: onboard an app from the UI, confirm it appears running within 60 seconds.
 
-### Phase 9 — Access-request flow
+### Phase 9 — Access-request flow — **Completed**
 - End-to-end: submit request → inbox → approve → policy committed → ArgoCD syncs → traffic works. Plus: deny, revoke.
 - **Acceptance:** `make demo-zero-trust` script that walks the full flow end-to-end without human intervention except for clicking `Approve`, and prints PASS/FAIL for each step.
 
-### Phase 10 — Failover + traffic shifting demos
+### Phase 10 — Failover + traffic shifting demos — **Completed**
 - `make demo-failover`, `make demo-shift-*` scripts. Grafana dashboards provisioned via GitOps.
 - `make demo-shift-*` commits the waypoint-enforced `HTTPRoute` presets through runtime Git/Gitea and waits for ArgoCD to reconcile them to both workload clusters.
 - **Acceptance:** failover script kills `pricing` on one cluster; `curl` loop from `checkout` keeps a ≥ 99% success rate during the transition. Each `demo-shift-*` target verifies `pricing-waypoint` readiness, `HTTPRoute` acceptance on `Service/pricing`, Grafana/Prometheus visibility for waypoint L7 request metrics, and sampled `/whoami` responses matching the requested east/west split within tolerance.
 
-### Phase 11 — Polish for execs
+### Phase 11 — Polish for execs — **Completed**
 - `make reset-demo` works. `make pause` / `make resume` preserve state across a laptop-sleep cycle. `make nuke` returns the host to a clean slate. `docs/demo-script.md` matches reality beat-for-beat. Kiali graph is visually clean (prune noisy pods into a dedicated namespace). Ingress hostnames in `/etc/hosts` managed automatically by `make demo` / `make down`.
 - **Acceptance:** (a) David (or a stand-in) runs through `docs/demo-script.md` cold without touching anything not mentioned in it; every scene lands. (b) `make up && make demo && make reset-demo && make pause && sleep 60 && make resume` completes without manual intervention and ends in a fully working, scene-zero state. (c) `make nuke` followed by `docker system df` shows no mesh-loop artifacts.
 
-### Phase 12 (optional) — CI smoke test
+### Optional follow-up — CI smoke test
 - GitHub Actions workflow on a large runner that does `make up && make smoke && make down` in under 15 minutes.
+
+### Phase 12 — Authorization architecture baseline
+- Add `docs/authorization-roadmap.md` that explains which API-gateway authorization capabilities are covered natively by Istio, which require an external authorizer, and which remain better suited to a gateway.
+- Add `docs/decisions/0007-token-authorization-layers.md` with the selected layering model: ztunnel service identity, ingress JWT enforcement, waypoint JWT/scope checks, application-level domain authorization, external CI/CD OIDC federation, and optional external policy engine.
+- The baseline must explicitly separate three identities:
+  - external request identity from a JWT/OIDC token at ingress;
+  - in-mesh workload identity from Istio mTLS/SPIFFE;
+  - application resource identity such as tenant, customer, repository, branch, or environment claims.
+- The roadmap must include two concrete end-to-end flows:
+  - end-user OAuth/OIDC: `client -> ingress gateway -> checkout -> downstream waypoint -> inventory app authorization`;
+  - external CI/CD OIDC: `fake GitHub Actions runner -> ingress gateway -> in-mesh service`.
+- The roadmap must explicitly state the Phase 14 demo choice: forward and revalidate the original user JWT. Do not implement `outputClaimToHeaders` or token exchange in the demo path.
+- The roadmap must document token exchange as a production hardening option, not a Phase 14 requirement.
+- The roadmap must explicitly state the Phase 15 caller starts outside the mesh and therefore has no Istio source principal at ingress. Its initial request identity is the trusted OIDC JWT; once traffic is inside the mesh, normal workload identity and waypoint policy can still apply to subsequent service calls.
+- The roadmap must identify which policies attach to ingress `Gateway` resources and which attach to waypoint-enrolled `Service` resources through `targetRefs`.
+- The roadmap must also call out the ambient default-deny implication: an ingress `Gateway` L7 allow decision does not by itself grant backend reachability. Protected backend services still need explicit ztunnel L4 allowance from the ingress gateway service account, and any downstream L7 checks stay on the service waypoint.
+- The roadmap must keep the enterprise boundary clear: API keys, quotas, public login, developer portals, and monetization remain API-management concerns unless a separate product capability is added; the mesh replacement story is about authenticated request enforcement for selected internal API paths.
+- **Acceptance:** the docs include an operator-facing capability matrix covering mTLS identity, ingress JWT validation, downstream JWT validation, OAuth scope matching, user-token propagation, app-level tenant/customer authorization, GitHub Actions-like OIDC job tokens, opaque token introspection, OPA/Rego, CEL-like policy, rate limiting, API keys, and public OIDC login.
+
+### Phase 13 — Local token issuer and tokenized clients
+- Add a demo-only OAuth/OIDC token issuer service or script that publishes JWKS and mints signed JWTs for both Phase 14 end-user scenarios and Phase 15 fake GitHub Actions scenarios. This is a mock IdP for local repeatability, but the issuer/JWKS/audience contract must match the shape of a real IdP such as Keycloak, Entra ID, or GitHub OIDC.
+- Deploy the mock issuer into `authz-system` in each workload cluster as a cluster-local service. Do not make it a global service; each cluster should resolve its local JWKS endpoint so Istio and application validators do not randomly fetch keys from the other cluster.
+- Use deterministic demo key material so both local issuers publish the same public JWKS during repeatable demos. This is a demo-only convenience, not a production key-management recommendation; production should use a real IdP, rotation, and external key custody.
+- The issuer supports at least two issuer profiles:
+  - `mesh-loop-user-idp`: user tokens with `sub`, `aud`, `scope` or `scp`, `groups`, `tenant`, `customer_id`, `entitlements`, `iat`, `nbf`, and `exp`;
+  - `mesh-loop-github-actions`: CI/CD OIDC tokens with GitHub Actions-like claims: `sub`, `aud`, `repository`, `repository_owner`, `repository_id`, `ref`, `workflow`, `job_workflow_ref`, `run_id`, `run_attempt`, `actor`, `environment`, `iat`, `nbf`, and `exp`.
+- User-token audiences must cover each authorization layer used in Phase 14, including the ingress-facing checkout audience and downstream service audiences such as pricing and inventory. CI/CD tokens must use a distinct automation audience such as `mesh-loop-ci`.
+- The issuer can mint deterministic positive and negative fixtures: valid token, expired token, not-yet-valid token, wrong issuer, wrong audience, wrong signature, missing edge scope, missing downstream scope, wrong tenant/customer, wrong repository owner, wrong repository, wrong branch/ref, wrong environment, and missing machine scope. Expired fixtures must be far enough in the past to remain denied even with normal JWT clock skew.
+- Fixture names must map to the layer that should reject them: ingress JWT validation, ingress scope/claim policy, downstream waypoint JWT/scope policy, downstream source-principal binding, application resource authorization, or CI/CD OIDC claim policy.
+- Extend demo clients so scripts can call the ingress gateway with no token, a selected user token, or a selected GitHub Actions-like token.
+- Extend `checkout` so it can intentionally forward or drop the original user bearer token when calling downstream services. This supports the Phase 14 propagation tests.
+- Add a token inspection helper for demo output that prints non-sensitive decoded claims and never logs private keys or full bearer tokens.
+- **Acceptance:** token issuer JWKS is reachable from ingress and workload clusters through cluster-local service names; generated tokens validate against that JWKS in both mesh policy and application code; demo clients can inject selected tokens into the `Authorization` header; `checkout` can prove both forwarded-token and dropped-token downstream calls; fixture names map one-to-one to the Phase 14 and Phase 15 negative cases.
+
+### Phase 14 — Native JWT and OAuth-scope enforcement
+- Add GitOps manifests and portal templates for ingress-gateway and waypoint-scoped `RequestAuthentication` plus token-aware `AuthorizationPolicy` resources.
+- Configure ingress `RequestAuthentication` with `forwardOriginalToken: true` for the end-user flow so `checkout` can propagate the bearer token to downstream services.
+- Extend `checkout` so it can call downstream services with and without the original bearer token. This makes token propagation visible in the demo instead of implicit.
+- Extend one downstream app, preferably `inventory`, with a deliberately small application-level authorization check against a user claim such as `tenant`, `customer_id`, or `entitlements`.
+- Do not implement token exchange in Phase 14. Capture token exchange as production guidance in the Phase 12 authorization roadmap or ADR.
+- Extend the access-request model with optional `required_scopes`, `audiences`, `methods`, `paths`, `token_mode`, and `propagate_user_token` fields.
+- Add `make demo-jwt-scope`.
+- **Acceptance:** `make demo-jwt-scope` proves the full FR-9 chain: ingress JWT enforcement, user token propagation through `checkout`, downstream waypoint JWT/scope enforcement, workload-principal binding, and app-level tenant/customer authorization.
+
+### Phase 15 — Machine-to-machine and job-token enforcement
+- Add a fake external GitHub Actions runner script/container and GitHub Actions-like OIDC token examples.
+- Route the simulated external job through the local ingress gateway before it reaches `pricing`.
+- Add portal/demo support for policy rules that match OIDC workflow claims such as `repository_owner`, `repository`, `ref`, `environment`, `job_workflow_ref`, `run_id`, `aud`, and `scope`.
+- Add `make demo-job-token`.
+- **Acceptance:** `make demo-job-token` proves the mesh can authorize a GitHub Actions-like external job call with a signed OIDC JWT and deny the same request when the token is absent, expired, wrong-audience, wrong-repository-owner, wrong-repository, wrong-branch/environment, or missing scope.
+
+### Phase 16 — External policy engine
+- Deploy OPA with the Envoy external authorization plugin, or a small custom external authorization service that can load Rego policies through OPA.
+- Configure Istio `extensionProviders` through GitOps-managed Helm values and add `AuthorizationPolicy action: CUSTOM` templates.
+- Add `make demo-opa-authz`.
+- **Acceptance:** `make demo-opa-authz` proves external policy can deny `/premium/*` unless the request has the approved workload principal, valid JWT, required scope, and a metadata condition from policy data.
+
+### Phase 17 — CEL-like policy option
+- Add an ADR comparing three options: native Istio `AuthorizationPolicy` conditions, Envoy RBAC/CEL through low-level configuration, and a CEL-like external authorizer.
+- If a CEL demo is worthwhile, implement it as a swappable `ext_authz` provider rather than raw `EnvoyFilter`.
+- **Acceptance:** the ADR chooses whether the shipped demo remains OPA-only or includes `make demo-cel-authz`; either way, the PRD records the enterprise recommendation and why.
 
 ---
 
@@ -404,6 +601,10 @@ The agent should deliver in phases. Each phase has an **acceptance test** that m
 | Kind + MetalLB + three Docker networks on a laptop can hit resource limits (inotify watchers, file descriptors, RAM). | `make doctor` target that checks host prerequisites and tunes where possible; document sysctl/ulimit requirements. |
 | Gitea in a single container is a single point of failure for the whole demo. | Fine for a demo. Document restore-from-snapshot in the runbook. |
 | `AuthorizationPolicy` drift: portal and manual edits could fight. | Portal owns `gitops/mesh-policies/**` exclusively; README states it; ArgoCD `SyncPolicy: prune=true` so manual changes disappear on next sync. |
+| Teams assume JWT scopes can be enforced at ztunnel. | Document and demo that JWT, HTTP path, method, host, and external authorization checks require waypoint or gateway L7 enforcement. ztunnel remains L4 service identity and transport security. |
+| OAuth access tokens differ across issuers: `scope` string, `scp` array, `permissions`, custom claims, or opaque introspection-only tokens. | Native policy templates must support common JWT claim shapes; opaque or introspection-only tokens go through external authorization. |
+| External authorization becomes a latency or availability dependency. | Start with native Istio for simple checks, keep OPA scoped to selected high-value routes, set fail-closed behavior, and surface latency/error metrics in Grafana. |
+| CEL-like policy is attractive but implementation-specific. | Treat CEL as an optional `ext_authz` provider or ADR outcome. Do not make low-level EnvoyFilter/CEL the default enterprise recommendation. |
 | Cross-cluster failover timing is a function of outlier detection + DNS TTL; visually unsatisfying if it takes 30s. | Tune `OutlierDetection` in the Istio config for fast convergence; confirm with measurement. |
 | Exec attention span. | Demo script is **≤ 15 minutes**. Everything else is appendix. |
 | Should we show sidecars at all? | **No.** Sidecars are intentionally not part of the story; a one-line mention in the architecture doc is enough. |
@@ -416,19 +617,23 @@ The agent should deliver in phases. Each phase has an **acceptance test** that m
 2. The full exec demo (Scenes 1–6) runs end-to-end in < 15 minutes from the portal and kubectl only, no YAML edits live.
 3. A colleague who has never seen the repo can run the demo on their laptop using only `README.md` within 30 minutes.
 4. At least three execs, after watching the demo, can correctly articulate *why* a mesh platform changes their cost/risk profile versus point-to-point app-to-app networking.
+5. For the v2 authorization demo, a skeptical API platform reviewer can map each gateway-style control to its mesh equivalent: JWT validation, OAuth scope matching, workload principal binding, job-token handling, policy-engine delegation, and the remaining cases where a gateway is still the right control point.
+6. `make demo-jwt-scope`, `make demo-job-token`, and `make demo-opa-authz` provide deterministic PASS/FAIL output and leave the environment resettable through `make reset-demo`.
 
 ---
 
-# Appendix A — Coding-agent prompt
+# Appendix A — Coding-agent prompt for v2 authorization extension
 
-The following block is the prompt to hand to the coding agent (Claude Code, Cursor agent, etc.). Paste this *along with* the full PRD above into the agent's initial context.
+The following block is the prompt to hand to the coding agent for the next implementation cycle. Paste this *along with* the full PRD above into the agent's initial context.
 
 ```
 ROLE
 You are a senior platform engineer building a local, self-contained demo that
 showcases Istio ambient mode across multiple clusters, bootstrapped end-to-end
 by GitOps (ArgoCD), with a self-service portal that brokers app-to-app access
-via an owner-approval workflow.
+via an owner-approval workflow. The v1 platform is implemented through Phase
+11. Your job is to add gateway-style request authorization capabilities for
+JWT/OAuth scopes, machine/job tokens, and external policy-engine decisions.
 
 CONTEXT
 Read the attached PRD (mesh-showcase-prd.md) in full before writing any code.
@@ -436,7 +641,7 @@ Treat the PRD as authoritative. When it and your instincts disagree, ask — do
 not silently diverge.
 
 OPERATING PRINCIPLES
-1. Work phase by phase, as defined in PRD §9 (Milestones). Do not start Phase
+1. Work phase by phase, starting at Phase 12 in PRD §9. Do not start Phase
    N+1 until Phase N's acceptance test passes on a clean machine.
 2. At the end of each phase, run the acceptance test and paste its output into
    the PR/commit description. If it fails, fix it before moving on.
@@ -460,6 +665,11 @@ OPERATING PRINCIPLES
    east/west traffic shifting must use the `pricing-waypoint` resources
    described in PRD §4.8; ztunnel-only ambient is not sufficient for
    HTTPRoute weights, HTTP metrics, or waypoint-scoped L7 policy.
+12. JWT, OAuth scope, HTTP method/path, and external authorization checks are
+   L7 controls. Implement them at the waypoint or gateway, not at ztunnel.
+13. Prefer native Istio `RequestAuthentication` and `AuthorizationPolicy`
+   before adding external authorization. Use external authorization for opaque
+   token introspection, complex ABAC/ReBAC, OPA/Rego, or CEL-like policy.
 
 CODING CONVENTIONS
 - Python (portal/api): Python 3.12, `uv` for deps, `ruff` for lint+format,
@@ -490,7 +700,8 @@ DOCUMENTATION
 - docs/architecture.md has at least one Mermaid diagram showing the three-
   cluster topology and the GitOps flow.
 - docs/demo-script.md must match the PRD's Scene 1–6 narrative exactly, with
-  verbatim talking points and the commands to run per scene.
+  verbatim talking points and the commands to run per scene; add Scene 7 for
+  the authorization extension.
 - docs/decisions/ has one ADR per major choice (multi-primary vs primary-
   remote, Gitea vs GitHub, FastAPI vs Go, etc.).
 
@@ -503,7 +714,8 @@ ESCALATE (don't guess) WHEN
 
 DO NOT
 - Add a GenAI/"AI assistant" feature. Out of scope for v1.
-- Add authentication beyond the persona header. Out of scope for v1.
+- Add portal login/SSO. The v2 scope is request authorization for service and
+  job calls, not end-user authentication into the portal.
 - Add sidecar-mode Istio anywhere.
 - Implement traffic-shift or tuned failover demos with ztunnel-only ambient.
 - Use `latest` tags.
@@ -511,9 +723,9 @@ DO NOT
 - Break `make down && make up` determinism.
 
 START
-Begin with Phase 0 (repo scaffold). Propose the directory tree, the Makefile
-target list, and the README outline for my review before writing code for
-later phases.
+Begin with Phase 12. First update the docs and ADRs that explain the
+authorization capability matrix, then implement Phase 13 only after the Phase
+12 acceptance test passes.
 ```
 
 ---
@@ -526,3 +738,7 @@ later phases.
 - **Ambient multicluster waypoint names must match.** Keep `pricing-waypoint` identically named and GitOps-synchronized in `east` and `west`; route acceptance and traffic distribution are part of the Phase 10 acceptance test.
 - **Kind + MetalLB** is the accepted pattern for local `type=LoadBalancer` on Docker; verify each Docker network's subnet before allocating MetalLB pools to avoid collisions.
 - **ArgoCD + Gitea** avoids any external Git dependency; the portal commits via Gitea's HTTP API. This is the only piece that would change materially when taking this pattern to a real environment (replace Gitea with GitHub Enterprise / Bitbucket / internal GitLab).
+- **JWT and OAuth scope enforcement uses Istio's native security APIs first.** `RequestAuthentication` validates JWTs but must be paired with `AuthorizationPolicy` when credentials are required; `AuthorizationPolicy` can attach to Services for waypoint enforcement and supports `CUSTOM` delegation through MeshConfig extension providers.
+- **OPA is the recommended first external policy engine.** The OPA-Envoy plugin implements the Envoy External Authorization API, which aligns with Istio `extensionProviders` and `AuthorizationPolicy action: CUSTOM`.
+- **CEL-like policy is real in Envoy but not the proposed default abstraction.** Envoy RBAC supports CEL conditions, but the enterprise demo should prefer Istio APIs and named external authorizers over raw Envoy filter customization.
+- **Reference links:** Istio RequestAuthentication (`https://istio.io/latest/docs/reference/config/security/request_authentication/`), Istio AuthorizationPolicy (`https://istio.io/latest/docs/reference/config/security/authorization-policy/`), Istio JWT authz task (`https://istio.io/latest/docs/tasks/security/authorization/authz-jwt/`), Istio external authz task (`https://istio.io/latest/docs/tasks/security/authorization/authz-custom/`), OPA-Envoy (`https://www.openpolicyagent.org/docs/envoy`), Envoy RBAC/CEL (`https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/security/rbac_filter.html`).

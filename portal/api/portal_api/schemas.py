@@ -76,6 +76,11 @@ class AccessRequestCreate(BaseModel):
     callee_app_id: int = Field(ge=1)
     port: int = Field(ge=1, le=65535)
     path: str = Field(default="/", pattern=r"^/.*$", max_length=255)
+    required_scopes: str = Field(default="", max_length=512)
+    audiences: str = Field(default="", max_length=512)
+    methods: str = Field(default="", max_length=128)
+    token_mode: Literal["none", "user-jwt", "github-actions"] = "none"
+    propagate_user_token: bool = False
     justification: str = Field(min_length=3, max_length=1000)
 
 
@@ -91,6 +96,11 @@ class AccessRequestRead(BaseModel):
     callee_app_id: int
     port: int
     path: str
+    required_scopes: str
+    audiences: str
+    methods: str
+    token_mode: str
+    propagate_user_token: bool
     justification: str
     status: str
     decision_comment: str | None

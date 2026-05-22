@@ -75,12 +75,19 @@ func downstreams() map[string]string {
 }
 
 func callDownstream(client *http.Client, name, url string) downstreamResult {
+	return callDownstreamWithToken(client, name, url, "")
+}
+
+func callDownstreamWithToken(client *http.Client, name, url, bearerToken string) downstreamResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return downstreamResult{Name: name, URL: url, Error: err.Error()}
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", bearerToken)
 	}
 
 	resp, err := client.Do(req)
@@ -95,6 +102,29 @@ func callDownstream(client *http.Client, name, url string) downstreamResult {
 	}
 
 	return downstreamResult{Name: name, URL: url, Status: resp.StatusCode, Body: body}
+}
+
+func boolQuery(r *http.Request, key string, fallback bool) bool {
+	value := strings.ToLower(strings.TrimSpace(r.URL.Query().Get(key)))
+	if value == "" {
+		return fallback
+	}
+	return value == "1" || value == "true" || value == "yes"
+}
+
+func authzDemoDownstreams(r *http.Request) map[string]string {
+	customerID := strings.TrimSpace(r.URL.Query().Get("customer_id"))
+	if customerID == "" {
+		customerID = "c-456"
+	}
+	sku := strings.TrimSpace(r.URL.Query().Get("sku"))
+	if sku == "" {
+		sku = "SKU-LOCAL-DEMO"
+	}
+	return map[string]string{
+		"pricing":   "http://pricing-east.pricing.svc.cluster.local:8080/price?sku=" + sku,
+		"inventory": "http://inventory.inventory.svc.cluster.local:8080/stock?sku=" + sku + "&customer_id=" + customerID,
+	}
 }
 
 func main() {
@@ -112,6 +142,23 @@ func main() {
 		results := []downstreamResult{}
 		for name, url := range downstreams() {
 			results = append(results, callDownstream(client, name, url))
+		}
+		writeJSON(w, http.StatusOK, checkoutResponse{
+			Whoami:      identity(),
+			Downstream:  results,
+			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	http.HandleFunc("/authz-demo", func(w http.ResponseWriter, r *http.Request) {
+		authHeader := ""
+		if boolQuery(r, "forward_token", true) {
+			authHeader = r.Header.Get("Authorization")
+		}
+
+		results := []downstreamResult{}
+		for name, url := range authzDemoDownstreams(r) {
+			results = append(results, callDownstreamWithToken(client, name, url, authHeader))
 		}
 		writeJSON(w, http.StatusOK, checkoutResponse{
 			Whoami:      identity(),

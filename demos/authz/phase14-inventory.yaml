@@ -1,0 +1,71 @@
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: inventory-user-jwt
+  namespace: inventory
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: inventory
+  jwtRules:
+    - issuer: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/mesh-loop-user-idp"
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/.well-known/jwks.json"
+      forwardOriginalToken: true
+      audiences:
+        - mesh-loop-inventory
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: inventory-waypoint-default-deny
+  namespace: inventory
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: inventory
+  action: ALLOW
+  rules: []
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: inventory-user-scope
+  namespace: inventory
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "14"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: inventory
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "mesh.local/ns/checkout/sa/default"
+      to:
+        - operation:
+            methods:
+              - GET
+            paths:
+              - /stock
+      when:
+        - key: request.auth.principal
+          values:
+            - "*"
+        - key: request.auth.claims[scp]
+          values:
+            - inventory:read
+        - key: request.auth.audiences
+          values:
+            - mesh-loop-inventory

@@ -70,6 +70,9 @@ write_remote_secret() {
   kubeconfig="$(remote_kubeconfig "${remote_cluster}" "${ca_data}" "${server}" "${token}")"
 
   log "Writing Istio remote secret for ${remote_cluster} into ${local_cluster}"
+  if [[ -f "${out_dir}/istio-remote-secret-${remote_cluster}.yaml" && ! -w "${out_dir}/istio-remote-secret-${remote_cluster}.yaml" ]]; then
+    log "Keeping existing non-writable generated remote secret ${out_dir}/istio-remote-secret-${remote_cluster}.yaml"
+  else
   cat >"${out_dir}/istio-remote-secret-${remote_cluster}.yaml" <<YAML
 apiVersion: v1
 kind: Secret
@@ -88,8 +91,12 @@ stringData:
   ${remote_cluster}: |
 $(printf '%s\n' "${kubeconfig}" | sed 's/^/    /')
 YAML
+  fi
 
   log "Writing Kiali remote cluster secret for ${remote_cluster} into ${local_cluster}"
+  if [[ -f "${out_dir}/kiali-remote-secret-${remote_cluster}.yaml" && ! -w "${out_dir}/kiali-remote-secret-${remote_cluster}.yaml" ]]; then
+    log "Keeping existing non-writable generated remote secret ${out_dir}/kiali-remote-secret-${remote_cluster}.yaml"
+  else
   cat >"${out_dir}/kiali-remote-secret-${remote_cluster}.yaml" <<YAML
 apiVersion: v1
 kind: Secret
@@ -108,8 +115,12 @@ stringData:
   ${remote_cluster}: |
 $(printf '%s\n' "${kubeconfig}" | sed 's/^/    /')
 YAML
+  fi
 
   log "Writing direct-chart Kiali multi-cluster secret for ${remote_cluster} into ${local_cluster}"
+  if [[ -f "${out_dir}/kiali-multi-cluster-secret.yaml" && ! -w "${out_dir}/kiali-multi-cluster-secret.yaml" ]]; then
+    log "Keeping existing non-writable generated remote secret ${out_dir}/kiali-multi-cluster-secret.yaml"
+  else
   cat >"${out_dir}/kiali-multi-cluster-secret.yaml" <<YAML
 apiVersion: v1
 kind: Secret
@@ -128,6 +139,7 @@ stringData:
   ${remote_cluster}: |
 $(printf '%s\n' "${kubeconfig}" | sed 's/^/    /')
 YAML
+  fi
 }
 
 write_remote_secret east west

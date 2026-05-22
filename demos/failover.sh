@@ -317,7 +317,10 @@ ensure_grant() {
   if kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy from-checkout \
     >/dev/null 2>&1 &&
     kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy from-checkout-ztunnel \
-      >/dev/null 2>&1; then
+      >/dev/null 2>&1 &&
+    { [[ "${callee_cluster}" == "east" ]] ||
+      kubectl --context "kind-${callee_cluster}" -n pricing get authorizationpolicy \
+        from-checkout-crosscluster >/dev/null 2>&1; }; then
     pass "checkout to pricing in ${callee_cluster} is already approved"
     return 0
   fi
@@ -339,6 +342,9 @@ ensure_grant() {
   pass "portal approved checkout to pricing in ${callee_cluster}"
   wait_for_policy_present "${callee_cluster}" from-checkout
   wait_for_policy_present "${callee_cluster}" from-checkout-ztunnel
+  if [[ "${callee_cluster}" != "east" ]]; then
+    wait_for_policy_present "${callee_cluster}" from-checkout-crosscluster
+  fi
 }
 
 rollout_eastwest_gateway() {
@@ -395,6 +401,26 @@ curl_pricing() {
       --connect-timeout 2 \
       --max-time "${CURL_MAX_TIME_SECONDS}" \
       "${PRICING_URL}"
+}
+
+wait_for_pricing_route_stable() {
+  local consecutive_successes=0
+  local response
+
+  for _ in {1..60}; do
+    if response="$(curl_pricing 2>&1)" && [[ "${response}" == *'"app":"pricing"'* ]]; then
+      consecutive_successes=$((consecutive_successes + 1))
+      if [[ "${consecutive_successes}" -ge 5 ]]; then
+        pass "checkout to pricing route is stable"
+        return 0
+      fi
+    else
+      consecutive_successes=0
+    fi
+    sleep 1
+  done
+
+  fail "checkout to pricing route did not become stable"
 }
 
 run_call_loop() {
@@ -527,6 +553,7 @@ rollout_eastwest_gateway west
 prepare_pricing_deployment east
 prepare_pricing_deployment west
 ensure_curl_pod
+wait_for_pricing_route_stable
 
 if [[ "${MODE}" == "trace" ]]; then
   run_trace_demo

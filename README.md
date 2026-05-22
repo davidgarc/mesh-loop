@@ -74,6 +74,13 @@ The supported lifecycle is:
   `HTTPRoute` preset to runtime Gitea, wait for Argo CD to reconcile it, and
   sample live checkout-to-pricing traffic until the observed east/west split
   matches the requested weights.
+- `make demo-jwt-scope`: commit Phase 14 JWT policies to runtime Gitea, validate
+  end-user OAuth/OIDC tokens at the ingress gateway, propagate the original user
+  token through checkout, enforce downstream scopes at waypoints, and prove
+  inventory still performs tenant/customer authorization in app code.
+- `make demo-job-token`: commit Phase 15 GitHub Actions-like OIDC policies to
+  runtime Gitea and prove a fake external CI/CD caller is authorized or denied
+  by repository, ref, environment, audience, and machine scope claims.
 - `make status`: one-screen platform health: Argo CD synced/healthy counts,
   ambient namespace count and east-west gateway state per cluster, portal DB
   row counts, four demo URLs reachable, and current traffic-gen rate. Set
@@ -148,9 +155,12 @@ Phase 6 builds local images tagged `mesh-loop/<app>:0.1.0` and loads each image
 into both workload clusters so portal-onboarded demo apps can target either
 `east` or `west`:
 
-- `checkout`: deployed only to `east`, exposed by a `LoadBalancer` service.
+- `checkout`: deployed only to `east`, exposed by a `LoadBalancer` service and
+  an Istio `Gateway` used by the Phase 14/15 authorization demos.
 - `pricing`: deployed to both `east` and `west`.
 - `inventory`: deployed to both `east` and `west`.
+- `mesh-token-issuer`: deployed to both workload clusters under `authz-system`,
+  publishes JWKS, and mints demo-only user and CI/CD JWT fixtures.
 
 The app manifests live under `gitops/apps/<cluster>/<app>/` and are reconciled
 by the `mesh-loop-apps` ApplicationSet. Each namespace is labeled for ambient
@@ -173,6 +183,12 @@ global `pricing-east` and `pricing-west` backend Services.
 it to one replica in cleanup. The traffic source is a fresh debug pod in
 `east/checkout` so stale workload certificates do not affect the failover
 measurement.
+
+Phases 12-15 extend the authorization story. Phase 12 documents the gateway vs
+mesh capability map in `docs/authorization-roadmap.md`; Phase 13 adds the local
+token issuer; Phase 14 shows end-user JWT/scope enforcement through ingress,
+checkout, downstream waypoints, and inventory app authorization; Phase 15 shows
+GitHub Actions-like OIDC federation for external machine-to-machine calls.
 
 ## Portal Backend
 

@@ -1,7 +1,7 @@
 # Demo Script
 
 The executive walkthrough. Each scene = one thing to point at + one talking
-point. Total runtime ~12 minutes.
+point. Total runtime ~15-18 minutes.
 
 ---
 
@@ -376,6 +376,198 @@ format as Beat 1, this time showing **all-west, no east**:
 
 ---
 
+## Scene 6 — Gateway-Style Authorization, Inside The Mesh (~5 min)
+
+**Tabs to use:** Portal, Argo CD, Kiali, terminal.
+
+This scene answers the API-platform objection: "An API gateway validates OAuth
+tokens and scopes. What does the mesh do?"
+
+**Presenter setup before this scene:**
+
+- In Kiali, use the graph link from `make creds`.
+- Set the namespace filter to **`checkout`, `pricing`, `inventory`,
+  `authz-system`**. It is okay if `traffic-gen` still appears as an outside
+  caller; ignore it for this scene.
+- Set the time window to **Last 5 minutes** or **Last 10 minutes**.
+- Use **Workload graph**. Ambient traffic may render some waypoint hops as TCP
+  edges; the terminal PASS lines are the deterministic proof of JWT decisions.
+
+### Beat 1 — Show the portal can request token-aware policy
+
+This beat is a UI walkthrough. It shows the new knobs the portal can capture.
+The script in Beat 2 is still the deterministic proof.
+
+**Portal click sequence:**
+
+1. Persona dropdown: **`team-commerce`**.
+2. Click **Access Requests**.
+3. Fill the form:
+
+   | Field | Value |
+   | --- | --- |
+   | Caller app | `checkout (east)` |
+   | Callee app | `inventory (east)` |
+   | Port | `8080` |
+   | Path | `/stock` |
+   | Token mode | `user JWT` |
+   | Methods | `GET` |
+   | Required scopes | `inventory:read` |
+   | Audiences | `mesh-loop-inventory` |
+   | Propagate original user token downstream | checked |
+   | Justification | `Checkout needs customer inventory with user context.` |
+
+4. Click **Submit request**.
+5. In the right-side **Inbox**, verify the new row says:
+   `user-jwt · scopes: inventory:read · audiences: mesh-loop-inventory · methods: GET`.
+6. Persona dropdown: **`team-fulfillment`**. This is the inventory owner.
+7. Click **Approve** on the new checkout-to-inventory request.
+
+**Switch to Argo CD.**
+
+1. Search `mesh-policy-east-inventory`.
+2. Open the app and look at the resource tree.
+3. You should see a generated `AuthorizationPolicy` named `from-checkout`
+   and its ztunnel companion `from-checkout-ztunnel`.
+4. Click `from-checkout` and look for the policy shape:
+   - source principal is `mesh.local/ns/checkout/sa/default`;
+   - path is `/stock`;
+   - method is `GET`;
+   - conditions include `request.auth.principal`, `request.auth.claims[scp]`
+     with `inventory:read`, and `request.auth.audiences` with
+     `mesh-loop-inventory`.
+
+**What to say:**
+> "This is the portal-side equivalent of the scope fields an API platform team
+> would configure in a gateway. The request is not just checkout to inventory.
+> It says checkout may call `/stock`, but only when the forwarded user token
+> has the inventory audience and the `inventory:read` scope. The portal turns
+> that into GitOps-managed Istio policy."
+
+### Beat 2 — Prove end-user OAuth/OIDC scope enforcement
+
+**Run in terminal:**
+
+```sh
+make demo-jwt-scope
+```
+
+This script commits the complete Phase 14 policy set through runtime Gitea,
+waits for Argo CD, and exercises this flow:
+
+```text
+external user token
+  -> mesh-authz-ingress Gateway
+  -> checkout
+  -> pricing waypoint
+  -> inventory waypoint
+  -> inventory app-level tenant/customer authorization
+```
+
+**Watch these PASS lines in the terminal:**
+
+- `missing token is denied at ingress`
+- `wrong issuer token is denied at ingress`
+- `wrong audience token is denied at ingress`
+- `missing checkout:order scope is denied at ingress`
+- `valid user token reaches checkout, pricing, and inventory`
+- `downstream waypoints deny when checkout drops the user token`
+- `downstream waypoints deny missing downstream scopes`
+- `inventory app performs tenant/customer authorization after mesh checks`
+- `valid token from unapproved workload is denied by downstream waypoint`
+- `inventory logs include application-level authorization denial`
+
+**Switch to Argo CD. Search and show these apps:**
+
+- `mesh-policy-east-checkout-authz`: ingress `RequestAuthentication` and
+  `AuthorizationPolicy` for the external user token.
+- `mesh-policy-east-pricing`: pricing waypoint JWT/scope policy.
+- `mesh-policy-east-inventory`: inventory waypoint JWT/scope policy.
+
+All three should be `Synced/Healthy`.
+
+**Switch to Kiali and refresh. What to point at:**
+
+- `mesh-authz-ingress-istio -> checkout`: external request entered through the
+  ingress Gateway before reaching checkout.
+- `checkout -> pricing-waypoint -> pricing`: pricing is protected by the
+  waypoint; the terminal proved pricing denies missing or dropped user tokens.
+- `checkout -> inventory-waypoint -> inventory`: inventory is protected by the
+  waypoint; the terminal proved missing downstream scopes are denied there.
+- `inventory -> mesh-token-issuer`: inventory fetched JWKS before performing
+  its app-level tenant/customer authorization.
+- Red 403 edges may be visible for denied cases. That is expected. The exact
+  red edge placement can vary in ambient/Kiali because waypoint and HBONE hops
+  may render as TCP plus HTTP edges. Do not narrate the graph as the source of
+  truth for individual JWT failure reasons; narrate the terminal PASS lines for
+  that.
+
+**What to say:**
+> "The graph shows where enforcement lives: ingress before checkout, waypoints
+> next to pricing and inventory, and the inventory app still doing the
+> tenant/customer decision. The terminal output is the policy proof: no token,
+> bad issuer, bad audience, missing edge scope, dropped downstream token,
+> missing downstream scope, and wrong workload are all denied at the expected
+> layer."
+
+### Beat 3 — Prove external CI/CD OIDC job-token authorization
+
+**Run in terminal:**
+
+```sh
+make demo-job-token
+```
+
+This simulates a GitHub Actions-style runner calling from outside the mesh.
+The caller has no Istio source principal at ingress. Its identity is the signed
+OIDC token.
+
+**Watch these PASS lines in the terminal:**
+
+- `missing CI token is denied at ingress`
+- `expired CI token is denied`
+- `wrong-audience CI token is denied`
+- `wrong-repository-owner CI token is denied`
+- `wrong-repository CI token is denied`
+- `wrong-ref CI token is denied`
+- `wrong-environment CI token is denied`
+- `missing-machine-scope CI token is denied`
+- `valid GitHub Actions-like OIDC token reaches pricing`
+- `valid CI token from unapproved in-mesh workload is denied`
+
+**Switch to Argo CD. Search and show these apps:**
+
+- `mesh-policy-east-github-actions-authz`: ingress Gateway route and JWT policy
+  for the fake GitHub Actions caller.
+- `mesh-policy-east-pricing`: pricing policy requiring the gateway path and
+  GitHub OIDC claims before pricing is reached.
+
+**Switch to Kiali and refresh. What to point at:**
+
+- `mesh-authz-ingress-istio -> checkout`: the external OIDC caller entered
+  through the authz ingress path.
+- `checkout -> pricing-waypoint -> pricing`: the backend is still protected by
+  service-mesh policy after ingress accepts the job token.
+- `mesh-loop-authz-curl -> pricing-waypoint` may appear with a denied edge from
+  the bypass test. That is good evidence: a valid token from the wrong in-mesh
+  workload is still denied.
+
+**What to say:**
+> "A CI/CD job or batch runner outside the cluster usually does not have mesh
+> identity. That is fine when it has an OIDC JWT from a trusted issuer. The
+> ingress policy can authorize by repository owner, repository, ref,
+> environment, audience, and machine scope. Once the request is inside the
+> mesh, backend policy still prevents bypass."
+
+**Close the scene:**
+> "So the replacement claim is scoped. We are not replacing every
+> API-management feature. But for internal service APIs and trusted automation,
+> the mesh can enforce the gateway-style controls that matter: JWT validation,
+> OAuth scope checks, workload binding, job-token federation, and an extension
+> point for OPA or CEL-like policy."
+
+---
+
 ## Reset & Replay
 
 ```sh
@@ -412,6 +604,11 @@ Print this and tape it to the side of your screen.
 1. `make demo-call-trace` — auto distribution.
 2. `make demo-failover` — resilience.
 3. `make demo-shift-0-100` — deliberate canary (optional). Bring back with `make demo-shift-50-50`.
+
+**Authorization scene commands:**
+
+1. `make demo-jwt-scope` — end-user JWT, OAuth scopes, propagation, app-level authorization.
+2. `make demo-job-token` — GitHub Actions-like OIDC job token.
 
 | If this happens | Do this |
 | --- | --- |

@@ -33,14 +33,33 @@ load_sample_app() {
   kind load docker-image "${image}" --name "${cluster}" >/dev/null
 }
 
-for app in checkout pricing inventory; do
+restart_deployment_if_present() {
+  local cluster="$1"
+  local namespace="$2"
+  local deployment="$3"
+
+  if kubectl --context "kind-${cluster}" -n "${namespace}" get deployment "${deployment}" >/dev/null 2>&1; then
+    log "Restarting ${namespace}/${deployment} in kind-${cluster} to pick up reloaded local image"
+    kubectl --context "kind-${cluster}" -n "${namespace}" rollout restart "deployment/${deployment}" >/dev/null
+  fi
+}
+
+for app in checkout pricing inventory token-issuer; do
   build_sample_app "${app}"
 done
 
 for cluster in east west; do
-  for app in checkout pricing inventory; do
+  for app in checkout pricing inventory token-issuer; do
     load_sample_app "${app}" "${cluster}"
   done
 done
+
+restart_deployment_if_present east checkout checkout
+restart_deployment_if_present east pricing pricing
+restart_deployment_if_present east inventory inventory
+restart_deployment_if_present east authz-system mesh-token-issuer
+restart_deployment_if_present west pricing pricing
+restart_deployment_if_present west inventory inventory
+restart_deployment_if_present west authz-system mesh-token-issuer
 
 log "Sample app images are built and loaded"

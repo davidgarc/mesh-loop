@@ -1,0 +1,204 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pricing-ci-entry
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+      namespace: checkout
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /price
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: pricing
+          port: 8080
+          weight: 1
+---
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: github-actions-oidc
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  jwtRules:
+    - issuer: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/mesh-loop-github-actions"
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/.well-known/jwks.json"
+      audiences:
+        - mesh-loop-ci
+      forwardOriginalToken: true
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: github-actions-gateway-default-deny
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  action: ALLOW
+  rules: []
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: github-actions-pricing-scope
+  namespace: checkout
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mesh-authz-ingress
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            methods:
+              - GET
+            paths:
+              - /price
+      when:
+        - key: request.auth.principal
+          values:
+            - "*"
+        - key: request.auth.claims[scp]
+          values:
+            - deploy:pricing
+        - key: request.auth.audiences
+          values:
+            - mesh-loop-ci
+        - key: request.auth.claims[repository_owner]
+          values:
+            - mesh-loop-labs
+        - key: request.auth.claims[repository]
+          values:
+            - mesh-loop-labs/checkout
+        - key: request.auth.claims[ref]
+          values:
+            - refs/heads/main
+        - key: request.auth.claims[environment]
+          values:
+            - prod
+---
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: pricing-github-actions-oidc
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+    - group: ""
+      kind: Service
+      name: pricing-east
+    - group: ""
+      kind: Service
+      name: pricing-west
+  jwtRules:
+    - issuer: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/mesh-loop-github-actions"
+      jwksUri: "http://mesh-token-issuer.authz-system.svc.cluster.local:8080/.well-known/jwks.json"
+      audiences:
+        - mesh-loop-ci
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-authz-gateway-to-pricing
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pricing
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "mesh.local/ns/checkout/sa/mesh-authz-ingress-istio"
+      to:
+        - operation:
+            ports:
+              - "8080"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-github-actions-scope
+  namespace: pricing
+  labels:
+    app.kubernetes.io/part-of: mesh-loop
+    mesh-loop.dev/phase: "15"
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: pricing
+    - group: ""
+      kind: Service
+      name: pricing-east
+    - group: ""
+      kind: Service
+      name: pricing-west
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces:
+              - checkout
+      to:
+        - operation:
+            methods:
+              - GET
+            paths:
+              - /price
+      when:
+        - key: request.auth.principal
+          values:
+            - "*"
+        - key: request.auth.claims[scp]
+          values:
+            - deploy:pricing
+        - key: request.auth.claims[repository_owner]
+          values:
+            - mesh-loop-labs
+        - key: request.auth.claims[repository]
+          values:
+            - mesh-loop-labs/checkout
+        - key: request.auth.claims[ref]
+          values:
+            - refs/heads/main
+        - key: request.auth.claims[environment]
+          values:
+            - prod
