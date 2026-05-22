@@ -74,6 +74,45 @@ commit_manifest() {
   pass "committed ${runtime_path} to runtime Git"
 }
 
+delete_manifest_if_exists() {
+  local runtime_path="$1"
+  local message="$2"
+  local sha
+  local payload
+
+  sha="$(content_sha "${runtime_path}" || true)"
+  if [[ -z "${sha}" ]]; then
+    return 0
+  fi
+
+  payload="$(
+    python3 - "${message}" "${sha}" <<'PY'
+import json
+import sys
+
+message, sha = sys.argv[1:3]
+print(json.dumps({"branch": "main", "message": message, "sha": sha}))
+PY
+  )"
+  gitea_api DELETE "/api/v1/repos/${GITEA_OWNER}/${GITEA_REPO}/contents/${runtime_path}" \
+    "${payload}" >/dev/null
+  pass "removed ${runtime_path} from runtime Git"
+}
+
+clean_portal_pricing_grants() {
+  local cluster
+  local path
+
+  for cluster in east west; do
+    for path in \
+      "mesh-policies/${cluster}/pricing/from-checkout.yaml" \
+      "mesh-policies/${cluster}/pricing/from-checkout-ztunnel.yaml" \
+      "mesh-policies/${cluster}/pricing/from-checkout-crosscluster.yaml"; do
+      delete_manifest_if_exists "${path}" "authz demo: remove broad checkout grant"
+    done
+  done
+}
+
 wait_for_app() {
   local app="$1"
   local sync_status=""

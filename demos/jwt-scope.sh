@@ -44,6 +44,7 @@ gitea_pf_pid="$(start_gitea_port_forward "${gitea_pf_log}")"
 wait_for_gitea_http
 pass "Gitea is reachable through port-forward"
 
+clean_portal_pricing_grants
 commit_manifest "mesh-policies/east/checkout-authz/phase14-ingress.yaml" \
   "${ROOT_DIR}/demos/authz/phase14-ingress.yaml" \
   "phase-14: enable ingress user JWT policy"
