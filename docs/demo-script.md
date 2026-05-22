@@ -1,7 +1,7 @@
 # Demo Script
 
 The executive walkthrough. Each scene = one thing to point at + one talking
-point. Total runtime ~12 minutes.
+point. Total runtime ~15-18 minutes.
 
 ---
 
@@ -376,6 +376,102 @@ format as Beat 1, this time showing **all-west, no east**:
 
 ---
 
+## Scene 6 — Gateway-Style Authorization, Inside The Mesh (~3 min)
+
+**Tabs to use:** terminal, Argo CD, Kiali.
+
+This scene answers the API-platform objection: "An API gateway validates OAuth
+tokens and scopes. What does the mesh do?"
+
+### Beat 1 — End-user OAuth/OIDC scope enforcement
+
+**Run in terminal:**
+
+```sh
+make demo-jwt-scope
+```
+
+The script commits Phase 14 JWT policies through runtime Gitea, waits for
+Argo CD, then exercises the full end-user flow:
+
+```text
+client -> ingress gateway -> checkout -> pricing waypoint
+                                 \-> inventory waypoint -> inventory app authz
+```
+
+The important PASS lines:
+
+- missing token is denied at ingress;
+- wrong issuer/audience is denied at ingress;
+- missing `checkout:order` is denied at ingress;
+- valid user token reaches checkout, pricing, and inventory;
+- dropped token is denied by downstream waypoints;
+- missing downstream scopes are denied by downstream waypoints;
+- unapproved workload with a valid token is denied;
+- wrong tenant/customer reaches the app and inventory returns its own 403.
+
+**Switch to Argo CD** and search these apps:
+
+- `mesh-policy-east-checkout-authz`
+- `mesh-policy-east-pricing`
+- `mesh-policy-east-inventory`
+
+Each is `Synced/Healthy`, and the resource trees show the
+`RequestAuthentication` plus token-aware `AuthorizationPolicy` resources.
+
+**Switch to Kiali.** Refresh the graph with namespaces
+`checkout, pricing, inventory, authz-system, traffic-gen`. You should see
+the authz path through checkout, pricing, inventory, the waypoints, and the
+local token issuer JWKS traffic.
+
+**What to say:**
+> "This is the same kind of decision people expect from an API gateway:
+> validate issuer, audience, signature, expiry, method, path, and OAuth
+> scopes. The difference is where the control sits. The ingress gateway checks
+> the external user token before checkout. The downstream waypoint checks the
+> forwarded token again next to pricing and inventory. And inventory still owns
+> the business decision: tenant and customer authorization stay in app code."
+
+### Beat 2 — External CI/CD OIDC job token
+
+**Run in terminal:**
+
+```sh
+make demo-job-token
+```
+
+This simulates a GitHub Actions-style external runner. The caller starts
+outside the mesh, so there is no Istio source principal at ingress. Its
+identity is the signed OIDC token with claims such as repository owner,
+repository, ref, environment, audience, and machine scope.
+
+The important PASS lines:
+
+- missing CI token is denied;
+- expired token is denied;
+- wrong audience, repository owner, repository, ref, and environment are
+  denied;
+- missing `deploy:pricing` scope is denied;
+- valid GitHub Actions-like OIDC token reaches pricing;
+- the same valid token from an unapproved in-mesh workload is denied.
+
+**What to say:**
+> "A CI/CD job or batch runner outside the cluster usually does not have mesh
+> identity. That is fine. If it has an OIDC JWT from a trusted issuer, the
+> ingress gateway can authorize it by token claims: repo, branch, environment,
+> audience, and scope. Once traffic is inside the mesh, normal mesh policy
+> still protects the backend. JWT/OIDC tokens take the native path. Opaque
+> tokens or richer enterprise policy move to external authorization."
+
+**Close the scene:**
+> "So the replacement claim is scoped: not every API-management capability
+> moves into the mesh. But for internal service APIs and trusted automation,
+> the mesh can enforce the gateway-style authorization controls that matter:
+> JWT validation, OAuth scope checks, workload binding, job-token federation,
+> and a clean extension point for OPA or CEL-like policy."
+
+---
+
 ## Reset & Replay
 
 ```sh
@@ -412,6 +508,11 @@ Print this and tape it to the side of your screen.
 1. `make demo-call-trace` — auto distribution.
 2. `make demo-failover` — resilience.
 3. `make demo-shift-0-100` — deliberate canary (optional). Bring back with `make demo-shift-50-50`.
+
+**Authorization scene commands:**
+
+1. `make demo-jwt-scope` — end-user JWT, OAuth scopes, propagation, app-level authorization.
+2. `make demo-job-token` — GitHub Actions-like OIDC job token.
 
 | If this happens | Do this |
 | --- | --- |
