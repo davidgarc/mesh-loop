@@ -6,7 +6,8 @@ LOG_DIR := .logs
 	demo-shift-0-100 demo-call-trace smoke acceptance-phase00 acceptance-phase01 \
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
-	acceptance-phase10 acceptance-phase11
+	acceptance-phase10 acceptance-phase11 federation-preflight federation-up \
+	federation-status federation-acceptance-p1 federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -68,6 +69,25 @@ down: ## Destroy clusters and remove demo host/network artifacts.
 
 nuke: ## Fully remove demo runtime artifacts and local images.
 	$(call run_logged,infra/bootstrap/nuke.sh)
+
+federation-preflight: ## Validate a clean or complete isolated five-cluster target.
+	@infra/bootstrap/federation/00-preflight.sh
+
+federation-up: ## Create or resume the isolated five-cluster federation topology (P1 only).
+	$(call run_logged,infra/bootstrap/federation/10-kind.sh)
+
+federation-status: ## Print the scoped five-cluster topology and management-custody status.
+	@infra/bootstrap/federation/status.sh
+
+federation-acceptance-p1: ## Validate the static and live P1 topology gates.
+	@tests/federation/static.sh
+	@tests/federation/topology.sh
+
+federation-down: ## Remove only the exact five federation clusters and networks.
+	$(call run_logged,infra/bootstrap/federation/down.sh)
+
+federation-nuke: ## Remove only P1 federation runtime state; later phases may extend this scope.
+	$(call run_logged,infra/bootstrap/federation/down.sh)
 
 demo-zero-trust: ## Run the zero-trust access-flow demo.
 	$(call run_logged,bash demos/zero-trust.sh)

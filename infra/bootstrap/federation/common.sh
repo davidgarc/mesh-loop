@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+
+# Dedicated constants and helpers for the additive federation profile. This file
+# intentionally does not source infra/lib/common.sh, whose cluster and network
+# names belong to the immutable ambient rollback baseline.
+
+FEDERATION_CLUSTERS=(mgmt b01-a b01-b b02-a b02-b)
+FEDERATION_WORKLOAD_CLUSTERS=(b01-a b01-b b02-a b02-b)
+FEDERATION_BASELINE_CLUSTERS=(mgmt east west)
+
+FEDERATION_KIND_VERSION="v0.31.0"
+FEDERATION_KUBERNETES_VERSION="v1.35.0"
+FEDERATION_NODE_IMAGE="kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f"
+
+# These are target pins for dependent work packages. P1 records them but does
+# not install Istio, Gateway API, MetalLB, or Argo CD.
+FEDERATION_ISTIO_VERSION="1.30.3"
+FEDERATION_GATEWAY_API_VERSION="v1.5.1"
+FEDERATION_METALLB_VERSION="v0.15.3"
+FEDERATION_ARGOCD_VERSION="v3.3.7"
+
+federation_log() {
+  printf '[mesh-loop] federation: %s\n' "$*"
+}
+
+federation_warn() {
+  printf '[mesh-loop] federation: WARN: %s\n' "$*" >&2
+}
+
+federation_die() {
+  printf '[mesh-loop] federation: ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+federation_require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || federation_die "missing required command: $1"
+}
+
+federation_require_runtime_cmds() {
+  federation_require_cmd docker
+  federation_require_cmd kind
+  federation_require_cmd kubectl
+}
+
+federation_ensure_docker_running() {
+  docker info >/dev/null 2>&1 || federation_die "Docker is not running or is not reachable"
+}
+
+federation_is_target_cluster() {
+  case "$1" in
+    mgmt | b01-a | b01-b | b02-a | b02-b) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+federation_cluster_network() {
+  case "$1" in
+    mgmt) printf '%s\n' 'mesh-loop-federation-mgmt' ;;
+    b01-a) printf '%s\n' 'mesh-loop-federation-b01-a' ;;
+    b01-b) printf '%s\n' 'mesh-loop-federation-b01-b' ;;
+    b02-a) printf '%s\n' 'mesh-loop-federation-b02-a' ;;
+    b02-b) printf '%s\n' 'mesh-loop-federation-b02-b' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_network_subnet() {
+  case "$1" in
+    mgmt) printf '%s\n' '10.211.0.0/16' ;;
+    b01-a) printf '%s\n' '10.212.0.0/16' ;;
+    b01-b) printf '%s\n' '10.213.0.0/16' ;;
+    b02-a) printf '%s\n' '10.214.0.0/16' ;;
+    b02-b) printf '%s\n' '10.215.0.0/16' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_domain() {
+  case "$1" in
+    mgmt) printf '%s\n' 'none' ;;
+    b01-a | b01-b) printf '%s\n' 'b01' ;;
+    b02-a | b02-b) printf '%s\n' 'b02' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_role() {
+  case "$1" in
+    mgmt) printf '%s\n' 'management' ;;
+    b01-a | b01-b | b02-a | b02-b) printf '%s\n' 'workload' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_kind_context() {
+  printf 'kind-%s\n' "$1"
+}
+
+federation_kind_cluster_exists() {
+  kind get clusters 2>/dev/null | grep -Fxq "$1"
+}
+
+federation_docker_network_exists() {
+  docker network inspect "$1" >/dev/null 2>&1
+}
+
+federation_docker_network_subnet() {
+  docker network inspect "$1" \
+    --format '{{range .IPAM.Config}}{{if .Subnet}}{{.Subnet}}{{end}}{{end}}'
+}
+
+federation_docker_network_container_count() {
+  docker network inspect "$1" --format '{{len .Containers}}'
+}
+
+federation_expected_node_container() {
+  printf '%s-control-plane\n' "$1"
+}
+
+federation_node_has_kind_label() {
+  local cluster="$1"
+  local container="$2"
+  [[ "$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "${container}" 2>/dev/null || true)" == "${cluster}" ]]
+}
+
+federation_node_attached_to_network() {
+  local container="$1"
+  local network="$2"
+  docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${container}" 2>/dev/null \
+    | grep -Fxq "${network}"
+}
+
+# A cluster is target-owned only when its Kind label and dedicated federation
+# network both match. This marker prevents teardown from deleting a same-named
+# non-target Kind cluster; it is especially important for shared name `mgmt`.
+federation_target_cluster_owned() {
+  local cluster="$1"
+  local container
+  local network
+
+  federation_kind_cluster_exists "${cluster}" || return 1
+  container="$(federation_expected_node_container "${cluster}")"
+  docker container inspect "${container}" >/dev/null 2>&1 || return 1
+  federation_node_has_kind_label "${cluster}" "${container}" || return 1
+
+  network="$(federation_cluster_network "${cluster}")"
+  federation_docker_network_exists "${network}" || return 1
+  federation_node_attached_to_network "${container}" "${network}" || return 1
+}
+
+federation_target_cluster_conforms() {
+  local cluster="$1"
+  local container
+  local network
+  local expected_subnet
+  local actual_subnet
+  local actual_image
+
+  federation_target_cluster_owned "${cluster}" || return 1
+  container="$(federation_expected_node_container "${cluster}")"
+  network="$(federation_cluster_network "${cluster}")"
+  expected_subnet="$(federation_cluster_network_subnet "${cluster}")"
+  federation_docker_network_exists "${network}" || return 1
+  actual_subnet="$(federation_docker_network_subnet "${network}")"
+  [[ "${actual_subnet}" == "${expected_subnet}" ]] || return 1
+  federation_node_attached_to_network "${container}" "${network}" || return 1
+  actual_image="$(docker inspect -f '{{.Config.Image}}' "${container}")"
+  [[ "${actual_image}" == "${FEDERATION_NODE_IMAGE}" ]] || return 1
+}
+
+federation_ensure_network() {
+  local cluster="$1"
+  local network
+  local expected_subnet
+  local actual_subnet
+
+  network="$(federation_cluster_network "${cluster}")"
+  expected_subnet="$(federation_cluster_network_subnet "${cluster}")"
+  if federation_docker_network_exists "${network}"; then
+    actual_subnet="$(federation_docker_network_subnet "${network}")"
+    [[ "${actual_subnet}" == "${expected_subnet}" ]] || \
+      federation_die "Docker network ${network} has subnet ${actual_subnet}; expected ${expected_subnet}"
+    federation_log "Docker network ${network} already exists (${actual_subnet})"
+    return
+  fi
+
+  federation_log "Creating Docker network ${network} (${expected_subnet})"
+  docker network create --driver bridge --subnet "${expected_subnet}" "${network}" >/dev/null
+}
+
+federation_start_cluster_container() {
+  local cluster="$1"
+  local container
+  local running
+
+  container="$(federation_expected_node_container "${cluster}")"
+  running="$(docker inspect -f '{{.State.Running}}' "${container}" 2>/dev/null || true)"
+  if [[ "${running}" != 'true' ]]; then
+    federation_log "Starting ${container}"
+    docker start "${container}" >/dev/null
+  fi
+}
+
+federation_wait_for_cluster_ready() {
+  local cluster="$1"
+  local context
+  context="$(federation_kind_context "${cluster}")"
+  federation_log "Waiting for every node in ${context} to be Ready"
+  kubectl --context "${context}" wait --for=condition=Ready nodes --all --timeout=300s >/dev/null || \
+    federation_die "nodes in ${context} did not become Ready"
+}
