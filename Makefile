@@ -9,7 +9,8 @@ LOG_DIR := .logs
 	acceptance-phase10 acceptance-phase11 federation-preflight federation-up \
 	federation-pki federation-gitops federation-in-domain federation-status \
 	federation-p3-apply federation-p3-rollback federation-acceptance-p1 \
-	federation-acceptance-p2 federation-acceptance-p3 federation-down federation-nuke
+	federation-p4-apply federation-p4-rollback federation-acceptance-p2 \
+	federation-acceptance-p3 federation-acceptance-p4 federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -93,6 +94,12 @@ federation-p3-apply: ## Add only the P3 B02 exports, B01 imports, and directiona
 federation-p3-rollback: ## Remove only P3 resources and edge networks; retain P2.
 	$(call run_logged,infra/bootstrap/federation/51-b02-export-b01-import-rollback.sh)
 
+federation-p4-apply: ## Exchange only bound public roots and apply B02 empty default-deny.
+	$(call run_logged,infra/bootstrap/federation/52-public-bundles.sh)
+
+federation-p4-rollback: ## Remove only P4 public-root bindings and empty default-deny.
+	$(call run_logged,infra/bootstrap/federation/53-public-bundles-rollback.sh)
+
 federation-status: ## Print the scoped five-cluster topology and management-custody status.
 	@infra/bootstrap/federation/status.sh
 
@@ -108,6 +115,10 @@ federation-acceptance-p2: ## Validate P2 PKI custody and in-domain sidecar multi
 federation-acceptance-p3: ## Prove four local-root TLS failures through the exact B02 gateways.
 	@tests/federation/static.sh
 	@tests/federation/b01-to-b02.sh
+
+federation-acceptance-p4: ## Prove bound two-root trust and B02-sidecar default-deny.
+	@tests/federation/static.sh
+	@tests/federation/bound-public-roots.sh
 
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
