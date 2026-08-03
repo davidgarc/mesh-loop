@@ -44,6 +44,12 @@ snapshot_non_target_networks() {
         break
       fi
     done
+    for owner in "${FEDERATION_P3_EDGE_OWNERS[@]}"; do
+      if [[ "${network}" == "$(federation_p3_edge_network "${owner}")" ]]; then
+        is_target=1
+        break
+      fi
+    done
     (( is_target == 1 )) || printf '%s\n' "${network}"
   done < <(docker network ls --format '{{.Name}}')
 }
@@ -57,6 +63,10 @@ for cluster in "${FEDERATION_CLUSTERS[@]}"; do
   federation_kind_cluster_exists "${cluster}" && fail "target cluster ${cluster} survived teardown"
   network="$(federation_cluster_network "${cluster}")"
   federation_docker_network_exists "${network}" && fail "target network ${network} survived teardown"
+done
+for owner in "${FEDERATION_P3_EDGE_OWNERS[@]}"; do
+  edge_network="$(federation_p3_edge_network "${owner}")"
+  federation_docker_network_exists "${edge_network}" && fail "P3 edge network ${edge_network} survived teardown"
 done
 [[ ! -e "${ROOT_DIR}/.demo/federation/pki" ]] || fail 'P2 PKI runtime state survived teardown'
 [[ ! -e "${ROOT_DIR}/.demo/federation/rendered" ]] || fail 'P2 rendered runtime state survived teardown'

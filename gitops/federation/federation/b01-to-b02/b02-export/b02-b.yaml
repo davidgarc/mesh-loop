@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: federation-export-pricing-b02-b
+  namespace: pricing
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02-b
+data:
+  host: pricing-b02-b.pricing.svc.cluster.local
+  port: "80"
+  encodedSNI: outbound_.80_._.pricing-b02-b.pricing.svc.cluster.local
+  serverSAN: spiffe://b02.mesh.local/ns/pricing/sa/pricing
+  gatewayService: istio-federation-gateway-b02-b.istio-system.svc.cluster.local
+  gatewayAddress: 10.217.255.200
+  gatewayPort: "15443"
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: federation-edge-b02-b
+  namespace: metallb-system
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  addresses:
+    - 10.217.255.200/32
+  autoAssign: false
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: federation-edge-b02-b
+  namespace: metallb-system
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  ipAddressPools:
+    - federation-edge-b02-b
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: istio-federation-gateway-b02-b
+  namespace: istio-system
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+  annotations:
+    metallb.io/address-pool: federation-edge-b02-b
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 10.217.255.200
+  selector:
+    istio: eastwestgateway
+  ports:
+    - name: tls
+      port: 15443
+      protocol: TCP
+      targetPort: 15443

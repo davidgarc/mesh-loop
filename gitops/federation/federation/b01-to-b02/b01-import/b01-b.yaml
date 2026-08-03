@@ -1,0 +1,89 @@
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: pricing-b02-a
+  namespace: checkout
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  hosts:
+    - pricing-b02-a.pricing.svc.cluster.local
+  addresses:
+    - 240.20.0.1
+  exportTo:
+    - "."
+  location: MESH_INTERNAL
+  resolution: STATIC
+  ports:
+    - name: http
+      number: 80
+      protocol: HTTP
+  endpoints:
+    - address: 10.216.255.200
+      ports:
+        http: 15443
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: pricing-b02-a-federation
+  namespace: checkout
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  host: pricing-b02-a.pricing.svc.cluster.local
+  exportTo:
+    - "."
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+      sni: outbound_.80_._.pricing-b02-a.pricing.svc.cluster.local
+      subjectAltNames:
+        - spiffe://b02.mesh.local/ns/pricing/sa/pricing
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: pricing-b02-b
+  namespace: checkout
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  hosts:
+    - pricing-b02-b.pricing.svc.cluster.local
+  addresses:
+    - 240.20.0.2
+  exportTo:
+    - "."
+  location: MESH_INTERNAL
+  resolution: STATIC
+  ports:
+    - name: http
+      number: 80
+      protocol: HTTP
+  endpoints:
+    - address: 10.217.255.200
+      ports:
+        http: 15443
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: pricing-b02-b-federation
+  namespace: checkout
+  labels:
+    mesh-loop.dev/work-package: p3
+    mesh-loop.dev/direction: b01-to-b02
+spec:
+  host: pricing-b02-b.pricing.svc.cluster.local
+  exportTo:
+    - "."
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+      sni: outbound_.80_._.pricing-b02-b.pricing.svc.cluster.local
+      subjectAltNames:
+        - spiffe://b02.mesh.local/ns/pricing/sa/pricing

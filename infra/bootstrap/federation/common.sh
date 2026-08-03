@@ -8,6 +8,7 @@ FEDERATION_CLUSTERS=(mgmt b01-a b01-b b02-a b02-b)
 FEDERATION_WORKLOAD_CLUSTERS=(b01-a b01-b b02-a b02-b)
 FEDERATION_BASELINE_CLUSTERS=(mgmt east west)
 FEDERATION_IN_DOMAIN_REMOTE_PAIRS=(b01-a:b01-b b01-b:b01-a b02-a:b02-b b02-b:b02-a)
+FEDERATION_P3_EDGE_OWNERS=(b02-a b02-b)
 
 FEDERATION_KIND_VERSION="v0.31.0"
 FEDERATION_KUBERNETES_VERSION="v1.35.0"
@@ -78,6 +79,46 @@ federation_cluster_network_subnet() {
     b02-a) printf '%s\n' '10.214.0.0/16' ;;
     b02-b) printf '%s\n' '10.215.0.0/16' ;;
     *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_p3_edge_network() {
+  case "$1" in
+    b02-a) printf '%s\n' 'mesh-loop-federation-edge-b02-a' ;;
+    b02-b) printf '%s\n' 'mesh-loop-federation-edge-b02-b' ;;
+    *) federation_die "cluster $1 does not own a P3 edge network" ;;
+  esac
+}
+
+federation_p3_edge_network_subnet() {
+  case "$1" in
+    b02-a) printf '%s\n' '10.216.0.0/16' ;;
+    b02-b) printf '%s\n' '10.217.0.0/16' ;;
+    *) federation_die "cluster $1 does not own a P3 edge network" ;;
+  esac
+}
+
+federation_p3_gateway_ip() {
+  case "$1" in
+    b02-a) printf '%s\n' '10.216.255.200' ;;
+    b02-b) printf '%s\n' '10.217.255.200' ;;
+    *) federation_die "cluster $1 does not own a P3 gateway address" ;;
+  esac
+}
+
+federation_p3_service_host() {
+  case "$1" in
+    b02-a) printf '%s\n' 'pricing-b02-a.pricing.svc.cluster.local' ;;
+    b02-b) printf '%s\n' 'pricing-b02-b.pricing.svc.cluster.local' ;;
+    *) federation_die "cluster $1 does not own a P3 export host" ;;
+  esac
+}
+
+federation_p3_service_vip() {
+  case "$1" in
+    b02-a) printf '%s\n' '240.20.0.1' ;;
+    b02-b) printf '%s\n' '240.20.0.2' ;;
+    *) federation_die "cluster $1 does not own a P3 import VIP" ;;
   esac
 }
 
@@ -217,10 +258,50 @@ federation_connect_node_to_network() {
     federation_log "Correcting ${container} peer-network gateway priority on ${network}"
     docker network disconnect "${network}" "${container}"
   fi
-  federation_log "Attaching ${container} to same-domain network ${network}"
+  federation_log "Attaching ${container} to transit network ${network}"
   # A peer network is transit-only. A negative gateway priority preserves the
   # node's own dedicated network as its default route across container restarts.
   docker network connect --gw-priority=-1 "${network}" "${container}"
+}
+
+federation_ensure_p3_edge_network() {
+  local owner="$1"
+  local network
+  local expected_subnet
+  local actual_subnet
+  local expected_containers
+  local actual_containers
+  local unexpected_containers
+
+  network="$(federation_p3_edge_network "${owner}")"
+  expected_subnet="$(federation_p3_edge_network_subnet "${owner}")"
+  if federation_docker_network_exists "${network}"; then
+    actual_subnet="$(federation_docker_network_subnet "${network}")"
+    [[ "${actual_subnet}" == "${expected_subnet}" ]] || \
+      federation_die "Docker network ${network} has subnet ${actual_subnet}; expected ${expected_subnet}"
+    expected_containers="$(printf '%s\n' b01-a-control-plane b01-b-control-plane "$(federation_expected_node_container "${owner}")" | sort)"
+    actual_containers="$(docker network inspect "${network}" --format '{{range .Containers}}{{println .Name}}{{end}}' | sed '/^$/d' | sort)"
+    unexpected_containers="$(comm -13 <(printf '%s\n' "${expected_containers}") <(printf '%s\n' "${actual_containers}"))"
+    [[ -z "${unexpected_containers}" ]] || \
+      federation_die "refusing to reuse ${network}; unexpected containers are attached: ${unexpected_containers}"
+    return
+  fi
+
+  federation_log "Creating P3 edge network ${network} (${expected_subnet})"
+  docker network create --driver bridge --subnet "${expected_subnet}" "${network}" >/dev/null
+}
+
+federation_connect_p3_edge_networks() {
+  local owner
+  local network
+  local cluster
+  for owner in "${FEDERATION_P3_EDGE_OWNERS[@]}"; do
+    network="$(federation_p3_edge_network "${owner}")"
+    federation_ensure_p3_edge_network "${owner}"
+    for cluster in b01-a b01-b "${owner}"; do
+      federation_connect_node_to_network "${cluster}" "${network}"
+    done
+  done
 }
 
 federation_connect_in_domain_networks() {

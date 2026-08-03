@@ -8,7 +8,8 @@ LOG_DIR := .logs
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
 	acceptance-phase10 acceptance-phase11 federation-preflight federation-up \
 	federation-pki federation-gitops federation-in-domain federation-status \
-	federation-acceptance-p1 federation-acceptance-p2 federation-down federation-nuke
+	federation-p3-apply federation-p3-rollback federation-acceptance-p1 \
+	federation-acceptance-p2 federation-acceptance-p3 federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -86,6 +87,12 @@ federation-gitops: ## Reconcile the P2 sidecar control planes, gateways, and wor
 federation-in-domain: ## Install only the two same-domain Istio remote-secret pairs.
 	$(call run_logged,infra/bootstrap/federation/40-in-domain-remote-secrets.sh)
 
+federation-p3-apply: ## Add only the P3 B02 exports, B01 imports, and directional edge networks.
+	$(call run_logged,infra/bootstrap/federation/50-b02-export-b01-import.sh)
+
+federation-p3-rollback: ## Remove only P3 resources and edge networks; retain P2.
+	$(call run_logged,infra/bootstrap/federation/51-b02-export-b01-import-rollback.sh)
+
 federation-status: ## Print the scoped five-cluster topology and management-custody status.
 	@infra/bootstrap/federation/status.sh
 
@@ -97,6 +104,10 @@ federation-acceptance-p2: ## Validate P2 PKI custody and in-domain sidecar multi
 	@tests/federation/static.sh
 	@tests/federation/pki-boundaries.sh
 	@tests/federation/in-domain-multicluster.sh
+
+federation-acceptance-p3: ## Prove four local-root TLS failures through the exact B02 gateways.
+	@tests/federation/static.sh
+	@tests/federation/b01-to-b02.sh
 
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
