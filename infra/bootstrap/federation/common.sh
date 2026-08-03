@@ -207,12 +207,20 @@ federation_connect_node_to_network() {
   local cluster="$1"
   local network="$2"
   local container
+  local gateway_priority
   container="$(federation_expected_node_container "${cluster}")"
   if federation_node_attached_to_network "${container}" "${network}"; then
-    return
+    gateway_priority="$(docker inspect -f "{{with index .NetworkSettings.Networks \"${network}\"}}{{.GwPriority}}{{end}}" "${container}")"
+    if [[ "${gateway_priority}" == '-1' ]]; then
+      return
+    fi
+    federation_log "Correcting ${container} peer-network gateway priority on ${network}"
+    docker network disconnect "${network}" "${container}"
   fi
   federation_log "Attaching ${container} to same-domain network ${network}"
-  docker network connect "${network}" "${container}"
+  # A peer network is transit-only. A negative gateway priority preserves the
+  # node's own dedicated network as its default route across container restarts.
+  docker network connect --gw-priority=-1 "${network}" "${container}"
 }
 
 federation_connect_in_domain_networks() {
@@ -322,6 +330,14 @@ federation_wait_for_cluster_ready() {
   local context
   context="$(federation_kind_context "${cluster}")"
   federation_log "Waiting for every node in ${context} to be Ready"
-  kubectl --context "${context}" wait --for=condition=Ready nodes --all --timeout=300s >/dev/null || \
-    federation_die "nodes in ${context} did not become Ready"
+  # During a full Kind-node restart the API can briefly accept the connection
+  # before its RBAC/bootstrap controllers are ready. Retry those transient
+  # authorization or discovery failures within the same five-minute bound.
+  for _ in $(seq 1 100); do
+    if kubectl --context "${context}" wait --for=condition=Ready nodes --all --timeout=2s >/dev/null 2>&1; then
+      return
+    fi
+    sleep 1
+  done
+  federation_die "nodes in ${context} did not become Ready"
 }

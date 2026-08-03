@@ -98,6 +98,23 @@ spec:
           image: curlimages/curl:8.16.0
           command: ["sleep", "infinity"]
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout-b01-a
+  namespace: checkout
+  labels:
+    app: checkout
+    mesh-loop.dev/endpoint-cluster: b01-a
+spec:
+  selector:
+    app: checkout
+    mesh-loop.dev/cluster: b01-a
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
@@ -109,3 +126,39 @@ spec:
       app: checkout
   mtls:
     mode: STRICT
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: checkout-ha
+  namespace: checkout
+spec:
+  host: checkout.checkout.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        connectTimeout: 1s
+    outlierDetection:
+      consecutive5xxErrors: 1
+      interval: 1s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 100
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: checkout-ha
+  namespace: checkout
+spec:
+  hosts:
+    - checkout.checkout.svc.cluster.local
+  http:
+    - route:
+        - destination:
+            host: checkout.checkout.svc.cluster.local
+            port:
+              number: 80
+      retries:
+        attempts: 3
+        perTryTimeout: 3s
+        retryOn: 5xx,reset,connect-failure,refused-stream

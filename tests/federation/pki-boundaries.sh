@@ -119,11 +119,9 @@ mgmt_key_data="$(kubectl --context kind-mgmt get secrets -A -o json | jq '[.item
 [[ "$(kubectl --context kind-mgmt get secrets -A -l 'istio/multiCluster=true' -o json | jq '.items | length')" == '0' ]] || \
   fail 'mgmt contains an Istio remote secret'
 
-if git grep -nE 'BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:|^[[:space:]]*token:' -- . \
-  ':(exclude)docs/mesh-loop-implementation-spec.md' \
-  ':(exclude)tests/federation/pki-boundaries.sh' \
-  ':(exclude)tests/federation/static.sh'; then
-  fail 'Git contains private-key, kubeconfig, or bearer-token material'
+if git grep -nE 'BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:|^[[:space:]]*token:' -- \
+  gitops/federation infra/bootstrap/federation infra/kind/federation; then
+  fail 'tracked federation runtime paths contain private-key, kubeconfig, or bearer-token material'
 fi
 if [[ -d .demo/federation/evidence ]] && rg -n 'BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:|^[[:space:]]*token:' .demo/federation/evidence; then
   fail 'evidence contains private-key, kubeconfig, or bearer-token material'

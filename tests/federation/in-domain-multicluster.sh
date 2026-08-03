@@ -21,6 +21,7 @@ recover_stopped_clusters() {
   local context
   local namespace
   local app
+  [[ -n "${stopped_clusters[*]-}" ]] || return 0
   for cluster in "${stopped_clusters[@]}"; do
     docker start "$(federation_expected_node_container "${cluster}")" >/dev/null 2>&1 || true
     context="$(federation_kind_context "${cluster}")"
@@ -54,7 +55,8 @@ call_service() {
   pod="$(client_pod "${cluster}")"
   kubectl --context "$(federation_kind_context "${cluster}")" -n "${namespace}" exec "${pod}" -c curl -- \
     curl --fail --silent --show-error --max-time 10 \
-    -H "X-Mesh-Loop-Probe-ID: ${probe_id}" "http://${service}.${namespace}.svc.cluster.local/"
+    -H 'Connection: close' -H "X-Mesh-Loop-Probe-ID: ${probe_id}" \
+    "http://${service}.${namespace}.svc.cluster.local/"
 }
 
 ha_endpoint_count() {
@@ -67,7 +69,8 @@ ha_endpoint_count() {
   pod="$(client_pod "${source}")"
   "$(federation_istioctl)" --context "$(federation_kind_context "${source}")" \
     proxy-config endpoints "${pod}.${namespace}" \
-    --cluster "outbound|80||${app}.${namespace}.svc.cluster.local" -o json 2>/dev/null | jq 'length'
+    --cluster "outbound|80||${app}.${namespace}.svc.cluster.local" -o json 2>/dev/null | \
+    jq '[.[].hostStatuses[]] | length'
 }
 
 wait_for_ha_endpoint_count() {
@@ -94,13 +97,22 @@ probe_exact_endpoint() {
   local probe_id
   local expected_identity
   local response
+  local route_ready='false'
 
   app="$(federation_cluster_app_name "${source}")"
   namespace="$(federation_cluster_app_namespace "${source}")"
   service="${app}-${destination}"
   probe_id="p2-${source}-to-${destination}-$$-$(date +%s)"
-  response="$(call_service "${source}" "${service}" "${probe_id}")" || \
-    fail "${source}->${destination} exact endpoint call failed"
+  # A restarted cluster can report Ready before the peer Istiod has rebuilt its
+  # remote registry and east-west route. Gate recovery on the route itself.
+  for _ in $(seq 1 90); do
+    if response="$(call_service "${source}" "${service}" "${probe_id}" 2>/dev/null)"; then
+      route_ready='true'
+      break
+    fi
+    sleep 2
+  done
+  [[ "${route_ready}" == 'true' ]] || fail "${source}->${destination} exact endpoint route did not recover within 180s"
   [[ "${response}" == *"\"cluster\":\"${destination}\""* ]] || \
     fail "${source}->${destination} returned an ambiguous marker: ${response}"
 
@@ -144,13 +156,13 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
 
   namespace="$(federation_cluster_app_namespace "${cluster}")"
   app="$(federation_cluster_app_name "${cluster}")"
-  pods="$(kubectl --context "${context}" -n "${namespace}" get pods -l 'app in ('"${app}","${app}"-client)' -o json)"
+  pods="$(kubectl --context "${context}" -n "${namespace}" get pods -l "app in (${app},${app}-client)" -o json)"
   [[ "$(jq '.items | length' <<<"${pods}")" == '2' ]] || fail "${cluster} does not have exactly two P2 workload pods"
-  [[ "$(jq '[.items[] | select([.spec.containers[].name] | index("istio-proxy"))] | length' <<<"${pods}")" == '2' ]] || \
+  [[ "$(jq '[.items[] | select(any(((.spec.containers // []) + (.spec.initContainers // []))[]; .name == "istio-proxy"))] | length' <<<"${pods}")" == '2' ]] || \
     fail "${cluster} workload pods do not both have sidecars"
   for pod in $(jq -r '.items[].metadata.name' <<<"${pods}"); do
     proxy_xds_agent="$(kubectl --context "${context}" -n "${namespace}" get pod "${pod}" -o json | \
-      jq -r '[.spec.containers[] | select(.name == "istio-proxy") | .env[]? | select(.name == "PROXY_CONFIG_XDS_AGENT") | .value] | first // ""')"
+      jq -r '[((.spec.containers // []) + (.spec.initContainers // []))[] | select(.name == "istio-proxy") | .env[]? | select(.name == "PROXY_CONFIG_XDS_AGENT") | .value] | first // ""')"
     [[ "${proxy_xds_agent}" == 'true' ]] || \
       fail "${cluster}/${pod} lacks effective PROXY_CONFIG_XDS_AGENT=true"
   done
@@ -171,8 +183,16 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
   peer="$(federation_cluster_peer "${cluster}")"
   remote_names="$(kubectl --context "${context}" -n istio-system get secrets -l 'istio/multiCluster=true' -o json | jq -r '[.items[].metadata.name] | sort | join(" ")')"
   [[ "${remote_names}" == "istio-remote-secret-${peer}" ]] || fail "${cluster} remote-secret inventory is not exactly ${peer}"
-  p3_objects="$(kubectl --context "${context}" get serviceentry,destinationrule,virtualservice,authorizationpolicy -A -o json | jq '.items | length')"
-  [[ "${p3_objects}" == '0' ]] || fail "${cluster} contains a P3 route, import, or authorization object"
+  p3_objects="$(kubectl --context "${context}" get serviceentry,authorizationpolicy -A -o json | jq '.items | length')"
+  [[ "${p3_objects}" == '0' ]] || fail "${cluster} contains a P3 trust import or authorization object"
+  ha_policy="$(kubectl --context "${context}" -n "${namespace}" get destinationrule,virtualservice -o json)"
+  [[ "$(jq '.items | length' <<<"${ha_policy}")" == '2' ]] || fail "${cluster} does not have exactly two domain-local HA policy objects"
+  [[ "$(jq -r '[.items[].metadata.name] | unique | join(" ")' <<<"${ha_policy}")" == "${app}-ha" ]] || \
+    fail "${cluster} HA policy names are not exact"
+  [[ "$(jq -r '[.items[] | select(.kind == "DestinationRule") | .spec.host][0]' <<<"${ha_policy}")" == "${app}.${namespace}.svc.cluster.local" ]] || \
+    fail "${cluster} destination rule is not scoped to the aggregate in-domain service"
+  [[ "$(jq -r '[.items[] | select(.kind == "VirtualService") | .spec.http[0].retries.attempts][0]' <<<"${ha_policy}")" == '3' ]] || \
+    fail "${cluster} aggregate service does not have the bounded HA retry policy"
 done
 [[ "$(kubectl --context kind-mgmt get secrets -A -l 'istio/multiCluster=true' -o json | jq '.items | length')" == '0' ]] || \
   fail 'mgmt contains a mesh-discovery credential'
@@ -186,7 +206,7 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
   peer="$(federation_cluster_peer "${cluster}")"
   network="$(federation_cluster_network "${cluster}")"
   expected_containers="$(printf '%s\n%s\n' "$(federation_expected_node_container "${cluster}")" "$(federation_expected_node_container "${peer}")" | sort)"
-  actual_containers="$(docker network inspect "${network}" --format '{{range .Containers}}{{println .Name}}{{end}}' | sort)"
+  actual_containers="$(docker network inspect "${network}" --format '{{range .Containers}}{{println .Name}}{{end}}' | sed '/^$/d' | sort)"
   [[ "${actual_containers}" == "${expected_containers}" ]] || fail "${network} contains a cross-domain or unexpected container"
 done
 
@@ -205,15 +225,21 @@ for lost in b01-a b02-a; do
   wait_for_ha_endpoint_count "${source}" two 30
   stopped_clusters+=("${lost}")
   docker stop "$(federation_expected_node_container "${lost}")" >/dev/null
-  wait_for_ha_endpoint_count "${source}" one 120
-  response=''
-  probe_id="p2-${lost}-down-ha-$$-$(date +%s)"
-  for _ in {1..30}; do
-    response="$(call_service "${source}" "${app}" "${probe_id}")" || true
-    [[ "${response}" != *"\"cluster\":\"${source}\""* ]] || break
-    sleep 2
+  # Istio retains last-known remote EDS when the peer API disappears. Do not
+  # misreport that stale gateway endpoint as removed; prove effective traffic
+  # continuity through the surviving locality with new connections instead.
+  sleep 10
+  retained_endpoints="$(ha_endpoint_count "${source}")" || retained_endpoints='0'
+  [[ "${retained_endpoints}" -ge 1 ]] || fail "${source} lost every HA endpoint after ${lost} cluster loss"
+  for attempt in {1..5}; do
+    probe_id="p2-${lost}-down-ha-${attempt}-$$-$(date +%s)"
+    response="$(call_service "${source}" "${app}" "${probe_id}")" || \
+      fail "${source} HA request ${attempt}/5 failed after ${lost} cluster loss"
+    [[ "${response}" == *"\"cluster\":\"${source}\""* ]] || \
+      fail "${source} HA request ${attempt}/5 selected a non-surviving marker after ${lost} loss: ${response}"
   done
-  [[ "${response}" == *"\"cluster\":\"${source}\""* ]] || fail "${source} did not preserve HA service after ${lost} cluster loss"
+  printf '%s loss retained_eds_hosts=%s survivor=%s successful_new_connections=5\n' \
+    "${lost}" "${retained_endpoints}" "${source}"
 
   federation_start_cluster_container "${lost}"
   federation_wait_for_cluster_ready "${lost}"
