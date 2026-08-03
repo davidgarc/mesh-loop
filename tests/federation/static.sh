@@ -16,7 +16,7 @@ expected_p3_edge_networks=(mesh-loop-federation-edge-b02-a mesh-loop-federation-
 expected_p3_edge_subnets=(10.216.0.0/16 10.217.0.0/16)
 expected_p3_gateway_ips=(10.216.255.200 10.217.255.200)
 expected_p3_hosts=(pricing-b02-a.pricing.svc.cluster.local pricing-b02-b.pricing.svc.cluster.local)
-expected_scripts=(common.sh 00-preflight.sh 10-kind.sh 20-pki.sh 30-gitops.sh 40-in-domain-remote-secrets.sh 50-b02-export-b01-import.sh 51-b02-export-b01-import-rollback.sh 52-public-bundles.sh 53-public-bundles-rollback.sh status.sh down.sh)
+expected_scripts=(common.sh 00-preflight.sh 10-kind.sh 20-pki.sh 30-gitops.sh 40-in-domain-remote-secrets.sh 50-b02-export-b01-import.sh 51-b02-export-b01-import-rollback.sh 52-public-bundles.sh 53-public-bundles-rollback.sh 54-p5-fixtures.sh 55-exact-authorization-diagnostic.sh 55-exact-authorization-revoke.sh 56-exact-authorization-rollback.sh status.sh down.sh)
 
 fail() {
   printf 'FAIL P4 static: %s\n' "$*" >&2
@@ -85,6 +85,8 @@ bash -n tests/federation/pki-boundaries.sh
 bash -n tests/federation/in-domain-multicluster.sh
 bash -n tests/federation/b01-to-b02.sh
 bash -n tests/federation/bound-public-roots.sh
+bash -n tests/federation/p5-static.sh
+bash -n tests/federation/exact-authorization.sh
 bash -n tests/federation/cleanup.sh
 
 if command -v shellcheck >/dev/null 2>&1; then
@@ -100,7 +102,7 @@ if rg -n '(BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:
 fi
 
 federation_yaml_count="$(rg --files gitops/federation -g '*.yaml' | wc -l | tr -d ' ')"
-[[ "${federation_yaml_count}" == '23' ]] || fail "expected 16 P2 plus 4 P3 plus 3 P4 YAML manifests; found ${federation_yaml_count}"
+[[ "${federation_yaml_count}" == '29' ]] || fail "expected 16 P2 plus 4 P3 plus 3 P4 plus 6 P5 YAML manifests; found ${federation_yaml_count}"
 if command -v yq >/dev/null 2>&1; then
   while IFS= read -r manifest; do
     yq eval '.' "${manifest}" >/dev/null || fail "YAML parse failed for ${manifest}"
@@ -131,9 +133,9 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
   grep -Fq 'mode: STRICT' "${workload}" || fail "${cluster} service is not strict mTLS"
 done
 
-if rg -n 'istio\.io/dataplane-mode:[[:space:]]*ambient|kind:[[:space:]]*Waypoint|trustDomainAliases|caCertificates|spiffe://b01\.mesh\.local' \
+if rg -n 'istio\.io/dataplane-mode:[[:space:]]*ambient|kind:[[:space:]]*Waypoint|trustDomainAliases|caCertificates' \
   gitops/federation; then
-  fail 'federation manifests contain ambient, committed root values, alias, or a premature exact B01 identity'
+  fail 'federation manifests contain ambient, committed root values, or alias state'
 fi
 if rg -n -i '(ztunnel|waypoint)' gitops/federation -g '*.yaml'; then
   fail 'P2 manifests contain a prohibited ambient component'
@@ -155,7 +157,7 @@ p3_root='gitops/federation/federation/b01-to-b02'
 [[ "$(rg --files "${p3_root}/b02-export" -g '*.yaml' | sort | tr '\n' ' ')" == "${p3_root}/b02-export/b02-a.yaml ${p3_root}/b02-export/b02-b.yaml " ]] || \
   fail 'P3 B02 export file inventory is not exact'
 cmp -s "${p3_root}/b01-import/b01-a.yaml" "${p3_root}/b01-import/b01-b.yaml" || fail 'B01 imports do not declare the same exact route set'
-[[ "$(rg -l '^kind: ServiceEntry$' "${p3_root}" -g '*.yaml' | sort | tr '\n' ' ')" == "${p3_root}/b01-import/b01-a.yaml ${p3_root}/b01-import/b01-b.yaml " ]] || \
+[[ "$(rg -l '^kind: ServiceEntry$' "${p3_root}/b01-import" -g '*.yaml' | sort | tr '\n' ' ')" == "${p3_root}/b01-import/b01-a.yaml ${p3_root}/b01-import/b01-b.yaml " ]] || \
   fail 'ServiceEntry imports exist outside the two B01-owned declarations'
 for index in 0 1; do
   owner="${expected_p3_edge_owners[${index}]}"
@@ -194,7 +196,7 @@ grep -Fq 'foreignTrustDomain: b02.mesh.local' "${p4_bundle_root}/b01-trust-b02.y
 grep -Fq 'publicRootSource: runtime:pki/b02/root-cert.pem' "${p4_bundle_root}/b01-trust-b02.yaml" || fail 'B01 contract public-root source drifted'
 grep -Fq 'foreignTrustDomain: b01.mesh.local' "${p4_bundle_root}/b02-trust-b01.yaml" || fail 'B02 contract does not bind only B01 trust'
 grep -Fq 'publicRootSource: runtime:pki/b01/root-cert.pem' "${p4_bundle_root}/b02-trust-b01.yaml" || fail 'B02 contract public-root source drifted'
-[[ "$(rg -l '^kind: AuthorizationPolicy$' gitops/federation -g '*.yaml' | wc -l | tr -d ' ')" == '1' ]] || fail 'P4 must contain exactly one reusable empty-deny policy manifest'
+[[ "$(rg -l '^kind: AuthorizationPolicy$' "${p3_root}/b02-authentication" -g '*.yaml' | wc -l | tr -d ' ')" == '1' ]] || fail 'P4 must contain exactly one reusable empty-deny policy manifest'
 yq eval -o=json '.' "${p4_policy}" | jq -e '
   .metadata.namespace == "pricing" and
   .metadata.name == "pricing-federation-default-deny" and
@@ -214,7 +216,7 @@ if rg -n 'BEGIN CERTIFICATE|BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-
   fail 'P4 Git desired state embeds certificate, private-key, or credential content'
 fi
 
-for target in federation-preflight federation-up federation-pki federation-gitops federation-in-domain federation-p3-apply federation-p3-rollback federation-p4-apply federation-p4-rollback federation-status federation-acceptance-p1 federation-acceptance-p2 federation-acceptance-p3 federation-acceptance-p4 federation-down federation-nuke; do
+for target in federation-preflight federation-up federation-pki federation-gitops federation-in-domain federation-p3-apply federation-p3-rollback federation-p4-apply federation-p4-rollback federation-p5-apply federation-p5-revoke federation-p5-fixtures federation-p5-diagnostic-grant federation-p5-diagnostic-revoke federation-p5-rollback federation-status federation-acceptance-p1 federation-acceptance-p2 federation-acceptance-p3 federation-acceptance-p4 federation-acceptance-p5 federation-down federation-nuke; do
   grep -Eq "^${target}:" Makefile || fail "Makefile is missing ${target}"
 done
 federation_make="$(awk '

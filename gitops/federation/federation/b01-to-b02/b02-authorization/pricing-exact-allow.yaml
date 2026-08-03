@@ -1,0 +1,19 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-allow-exact-b01-checkout
+  namespace: pricing
+  labels:
+    mesh-loop.dev/work-package: p5
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02
+spec:
+  selector:
+    matchLabels:
+      app: pricing
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - spiffe://b01.mesh.local/ns/checkout/sa/checkout

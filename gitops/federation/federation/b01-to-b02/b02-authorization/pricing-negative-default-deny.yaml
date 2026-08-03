@@ -1,0 +1,14 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-negative-federation-default-deny
+  namespace: pricing-negative
+  labels:
+    mesh-loop.dev/work-package: p5
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02
+spec:
+  selector:
+    matchLabels:
+      app: pricing-negative
+  action: ALLOW

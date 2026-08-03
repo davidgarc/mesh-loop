@@ -10,7 +10,10 @@ LOG_DIR := .logs
 	federation-pki federation-gitops federation-in-domain federation-status \
 	federation-p3-apply federation-p3-rollback federation-acceptance-p1 \
 	federation-p4-apply federation-p4-rollback federation-acceptance-p2 \
-	federation-acceptance-p3 federation-acceptance-p4 federation-down federation-nuke
+	federation-p5-apply federation-p5-revoke \
+	federation-p5-fixtures federation-p5-diagnostic-grant federation-p5-diagnostic-revoke \
+	federation-p5-rollback federation-acceptance-p3 federation-acceptance-p4 \
+	federation-acceptance-p5 federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -100,6 +103,23 @@ federation-p4-apply: ## Exchange only bound public roots and apply B02 empty def
 federation-p4-rollback: ## Remove only P4 public-root bindings and empty default-deny.
 	$(call run_logged,infra/bootstrap/federation/53-public-bundles-rollback.sh)
 
+federation-p5-fixtures: ## Bootstrap P5 fixtures directly for diagnostics (not final Git/Argo evidence).
+	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/54-p5-fixtures.sh)
+
+federation-p5-apply: ## Apply P5 fixtures and grant directly for diagnostics only.
+	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/54-p5-fixtures.sh && P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/55-exact-authorization-diagnostic.sh)
+
+federation-p5-diagnostic-grant: ## Apply the exact P5 grant directly for diagnostics only.
+	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/55-exact-authorization-diagnostic.sh)
+
+federation-p5-diagnostic-revoke: ## Revoke the exact P5 grant directly for diagnostics only.
+	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/55-exact-authorization-revoke.sh)
+
+federation-p5-revoke: federation-p5-diagnostic-revoke ## Diagnostic alias; final revoke must use Git/Argo.
+
+federation-p5-rollback: ## Remove only P5 resources directly for diagnostics; retain P3/P4.
+	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/56-exact-authorization-rollback.sh)
+
 federation-status: ## Print the scoped five-cluster topology and management-custody status.
 	@infra/bootstrap/federation/status.sh
 
@@ -119,6 +139,11 @@ federation-acceptance-p3: ## Prove four local-root TLS failures through the exac
 federation-acceptance-p4: ## Prove bound two-root trust and B02-sidecar default-deny.
 	@tests/federation/static.sh
 	@tests/federation/bound-public-roots.sh
+
+federation-acceptance-p5: ## Read-only P5 proof after Git/Argo reconciliation; requires P5_EXPECTATION.
+	@tests/federation/static.sh
+	@tests/federation/p5-static.sh
+	@tests/federation/exact-authorization.sh
 
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
