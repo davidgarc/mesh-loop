@@ -16,7 +16,7 @@ expected_p3_edge_networks=(mesh-loop-federation-edge-b02-a mesh-loop-federation-
 expected_p3_edge_subnets=(10.216.0.0/16 10.217.0.0/16)
 expected_p3_gateway_ips=(10.216.255.200 10.217.255.200)
 expected_p3_hosts=(pricing-b02-a.pricing.svc.cluster.local pricing-b02-b.pricing.svc.cluster.local)
-expected_scripts=(common.sh 00-preflight.sh 10-kind.sh 20-pki.sh 30-gitops.sh 40-in-domain-remote-secrets.sh 50-b02-export-b01-import.sh 51-b02-export-b01-import-rollback.sh 52-public-bundles.sh 53-public-bundles-rollback.sh 54-p5-fixtures.sh 55-exact-authorization-diagnostic.sh 55-exact-authorization-revoke.sh 56-exact-authorization-rollback.sh status.sh down.sh)
+expected_scripts=(common.sh gitops-runtime.sh 00-preflight.sh 10-kind.sh 20-pki.sh 30-gitops.sh 40-in-domain-remote-secrets.sh 41-management-gitops.sh 50-b02-export-b01-import.sh 51-b02-export-b01-import-rollback.sh 52-public-bundles.sh 53-public-bundles-rollback.sh 54-p5-fixtures.sh 55-exact-authorization-diagnostic.sh 55-exact-authorization-revoke.sh 56-exact-authorization-rollback.sh 57-p5-gitops-state.sh status.sh down.sh)
 
 fail() {
   printf 'FAIL P4 static: %s\n' "$*" >&2
@@ -87,6 +87,7 @@ bash -n tests/federation/b01-to-b02.sh
 bash -n tests/federation/bound-public-roots.sh
 bash -n tests/federation/p5-static.sh
 bash -n tests/federation/exact-authorization.sh
+bash -n tests/federation/management-gitops.sh
 bash -n tests/federation/cleanup.sh
 
 if command -v shellcheck >/dev/null 2>&1; then
@@ -102,7 +103,7 @@ if rg -n '(BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:
 fi
 
 federation_yaml_count="$(rg --files gitops/federation -g '*.yaml' | wc -l | tr -d ' ')"
-[[ "${federation_yaml_count}" == '29' ]] || fail "expected 16 P2 plus 4 P3 plus 3 P4 plus 6 P5 YAML manifests; found ${federation_yaml_count}"
+[[ "${federation_yaml_count}" == '31' ]] || fail "expected 16 P2 plus 4 P3 plus 3 P4 plus 6 P5 plus 2 management GitOps YAML manifests; found ${federation_yaml_count}"
 if command -v yq >/dev/null 2>&1; then
   while IFS= read -r manifest; do
     yq eval '.' "${manifest}" >/dev/null || fail "YAML parse failed for ${manifest}"

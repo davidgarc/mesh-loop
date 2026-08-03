@@ -12,6 +12,8 @@ LOG_DIR := .logs
 	federation-p4-apply federation-p4-rollback federation-acceptance-p2 \
 	federation-p5-apply federation-p5-revoke \
 	federation-p5-fixtures federation-p5-diagnostic-grant federation-p5-diagnostic-revoke \
+	federation-management-gitops federation-acceptance-management-gitops \
+	federation-p5-g0 federation-p5-g1 federation-p5-g2 federation-p5-g3 federation-p5-g4 \
 	federation-p5-rollback federation-acceptance-p3 federation-acceptance-p4 \
 	federation-acceptance-p5 federation-down federation-nuke
 
@@ -91,6 +93,12 @@ federation-gitops: ## Reconcile the P2 sidecar control planes, gateways, and wor
 federation-in-domain: ## Install only the two same-domain Istio remote-secret pairs.
 	$(call run_logged,infra/bootstrap/federation/40-in-domain-remote-secrets.sh)
 
+federation-management-gitops: ## Install target runtime Git/Argo and adopt accepted P3/P4 intent with scoped credentials.
+	$(call run_logged,infra/bootstrap/federation/41-management-gitops.sh)
+
+federation-acceptance-management-gitops: ## Prove one runtime Git SHA, four healthy Argo reconciliations, and least-privilege custody.
+	@tests/federation/management-gitops.sh
+
 federation-p3-apply: ## Add only the P3 B02 exports, B01 imports, and directional edge networks.
 	$(call run_logged,infra/bootstrap/federation/50-b02-export-b01-import.sh)
 
@@ -120,6 +128,21 @@ federation-p5-revoke: federation-p5-diagnostic-revoke ## Diagnostic alias; final
 federation-p5-rollback: ## Remove only P5 resources directly for diagnostics; retain P3/P4.
 	$(call run_logged,P5_ALLOW_DIRECT_DIAGNOSTIC=I-understand-this-is-not-final-evidence infra/bootstrap/federation/56-exact-authorization-rollback.sh)
 
+federation-p5-g0: ## Reconcile P5 fixtures without a grant through runtime Git/Argo.
+	$(call run_logged,infra/bootstrap/federation/57-p5-gitops-state.sh fixtures G0)
+
+federation-p5-g1: ## Add the exact P5 grant through a forward runtime Git commit.
+	$(call run_logged,infra/bootstrap/federation/57-p5-gitops-state.sh grant G1)
+
+federation-p5-g2: ## Revoke the exact P5 grant through a forward runtime Git commit.
+	$(call run_logged,infra/bootstrap/federation/57-p5-gitops-state.sh revoke G2)
+
+federation-p5-g3: ## Reapply the identical exact P5 grant through a new forward commit.
+	$(call run_logged,infra/bootstrap/federation/57-p5-gitops-state.sh grant G3)
+
+federation-p5-g4: ## Leave P5 securely revoked through a final forward runtime Git commit.
+	$(call run_logged,infra/bootstrap/federation/57-p5-gitops-state.sh revoke G4)
+
 federation-status: ## Print the scoped five-cluster topology and management-custody status.
 	@infra/bootstrap/federation/status.sh
 
@@ -143,6 +166,7 @@ federation-acceptance-p4: ## Prove bound two-root trust and B02-sidecar default-
 federation-acceptance-p5: ## Read-only P5 proof after Git/Argo reconciliation; requires P5_EXPECTATION.
 	@tests/federation/static.sh
 	@tests/federation/p5-static.sh
+	@tests/federation/management-gitops.sh
 	@tests/federation/exact-authorization.sh
 
 federation-down: ## Remove only the exact five federation clusters and networks.
