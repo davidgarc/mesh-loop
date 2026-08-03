@@ -43,8 +43,8 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
     'create namespaces'; do
     # Word splitting is intentional for the fixed, non-user-controlled audit matrix.
     # shellcheck disable=SC2086
-    kubectl --context "${context}" auth can-i ${denied} --as "${identity}" | grep -Fxq no || \
-      fail "${cluster} manager unexpectedly may ${denied}"
+    result="$(kubectl --context "${context}" auth can-i ${denied} --as "${identity}" 2>/dev/null || true)"
+    [[ "${result}" == 'no' ]] || fail "${cluster} manager unexpectedly may ${denied}"
   done
   names="$(kubectl --context "${context}" -n istio-system get secrets -l 'istio/multiCluster=true' -o json | \
     jq -r '[.items[].metadata.name] | sort | join(" ")')"
@@ -54,8 +54,9 @@ done
 
 for cluster in b01-a b01-b; do
   identity='system:serviceaccount:kube-system:federation-argocd-manager'
-  kubectl --context "kind-${cluster}" -n pricing auth can-i create authorizationpolicies.security.istio.io \
-    --as "${identity}" | grep -Fxq no || fail "${cluster} manager may create B02-owned authorization"
+  result="$(kubectl --context "kind-${cluster}" -n pricing auth can-i create authorizationpolicies.security.istio.io \
+    --as "${identity}" 2>/dev/null || true)"
+  [[ "${result}" == 'no' ]] || fail "${cluster} manager may create B02-owned authorization"
 done
 for cluster in b02-a b02-b; do
   identity='system:serviceaccount:kube-system:federation-argocd-manager'

@@ -40,7 +40,7 @@ if ! kubectl --context kind-mgmt -n mesh-git exec "${gitea_pod}" -- \
 fi
 unset password
 
-pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-gitea.XXXXXX.log")"
+pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-gitea.log.XXXXXX")"
 pf_pid="$(federation_gitops_start_port_forward "${pf_log}")"
 tmp_files=()
 cleanup() {
@@ -73,23 +73,41 @@ kubectl --context kind-mgmt -n argocd apply --server-side --force-conflicts \
 kubectl --context kind-mgmt -n argocd wait --for=condition=Available deployment --all --timeout=300s >/dev/null
 kubectl --context kind-mgmt -n argocd rollout status statefulset/argocd-application-controller --timeout=300s >/dev/null
 
+# Argo's default cluster cache attempts to list every discovered namespaced
+# kind. Restrict it to this profile's declarative surface so the remote service
+# account does not need a broad read role merely to initialize its cache.
+resource_inclusions='- apiGroups: [""]
+  kinds: ["ConfigMap", "Service", "ServiceAccount"]
+  clusters: ["*"]
+- apiGroups: ["apps"]
+  kinds: ["Deployment"]
+  clusters: ["*"]
+- apiGroups: ["networking.istio.io"]
+  kinds: ["ServiceEntry", "DestinationRule"]
+  clusters: ["*"]
+- apiGroups: ["security.istio.io"]
+  kinds: ["PeerAuthentication", "AuthorizationPolicy"]
+  clusters: ["*"]
+- apiGroups: ["metallb.io"]
+  kinds: ["IPAddressPool", "L2Advertisement"]
+  clusters: ["*"]'
+argocd_patch="$(jq -n --arg value "${resource_inclusions}" '{data:{"resource.inclusions":$value}}')"
+kubectl --context kind-mgmt -n argocd patch configmap argocd-cm --type merge -p "${argocd_patch}" >/dev/null
+kubectl --context kind-mgmt -n argocd rollout restart statefulset/argocd-application-controller >/dev/null
+kubectl --context kind-mgmt -n argocd rollout status statefulset/argocd-application-controller --timeout=300s >/dev/null
+
 apply_role() {
   local cluster="$1"
   local namespace="$2"
   local rules="$3"
   kubectl --context "kind-${cluster}" -n "${namespace}" apply -f - >/dev/null <<YAML
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: federation-argocd-manager
-  namespace: kube-system
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: federation-argocd-manager
   namespace: ${namespace}
 rules:
+${cache_read_rules}
 ${rules}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -108,6 +126,21 @@ subjects:
 YAML
 }
 
+cache_read_rules='  - apiGroups: [""]
+    resources: ["configmaps", "services", "serviceaccounts"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.istio.io"]
+    resources: ["serviceentries", "destinationrules"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["security.istio.io"]
+    resources: ["peerauthentications", "authorizationpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metallb.io"]
+    resources: ["ipaddresspools", "l2advertisements"]
+    verbs: ["get", "list", "watch"]'
 checkout_rules='  - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -222,13 +255,19 @@ YAML
   [[ -n "${token}" && -n "${ca_data}" ]] || federation_die "${cluster} GitOps token was not populated"
   bearer="$(printf '%s' "${token}" | base64 --decode)"
   server="https://$(federation_node_ipv4_on_network "${cluster}" "${network}"):6443"
-  config_file="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-argocd-${cluster}.XXXXXX.json")"
+  case "${cluster}" in
+    b01-a | b01-b) managed_namespaces='checkout,checkout-wrong,istio-system' ;;
+    b02-a | b02-b) managed_namespaces='pricing,pricing-negative,istio-system,metallb-system' ;;
+  esac
+  config_file="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-argocd-${cluster}.json.XXXXXX")"
   tmp_files+=("${config_file}")
   jq -n --arg bearer "${bearer}" --arg ca "${ca_data}" \
     '{bearerToken:$bearer,tlsClientConfig:{insecure:false,caData:$ca}}' >"${config_file}"
   chmod 0600 "${config_file}"
   kubectl --context kind-mgmt -n argocd create secret generic "argocd-cluster-federation-${cluster}" \
-    --from-literal="name=${cluster}" --from-literal="server=${server}" --from-file="config=${config_file}" \
+    --from-literal="name=${cluster}" --from-literal="server=${server}" \
+    --from-literal="namespaces=${managed_namespaces}" --from-literal='clusterResources=false' \
+    --from-file="config=${config_file}" \
     --dry-run=client -o yaml | kubectl --context kind-mgmt -n argocd apply -f - >/dev/null
   kubectl --context kind-mgmt -n argocd label secret "argocd-cluster-federation-${cluster}" \
     argocd.argoproj.io/secret-type=cluster mesh-loop.dev/credential-purpose=management \

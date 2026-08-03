@@ -21,7 +21,7 @@ federation_ensure_docker_running
 worktree="$(federation_gitops_worktree)"
 [[ -d "${worktree}/.git" ]] || federation_die 'runtime Git is absent; run federation-management-gitops first'
 
-pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-gitea.XXXXXX.log")"
+pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-federation-gitea.log.XXXXXX")"
 pf_pid="$(federation_gitops_start_port_forward "${pf_log}")"
 cleanup() {
   kill "${pf_pid}" >/dev/null 2>&1 || true
