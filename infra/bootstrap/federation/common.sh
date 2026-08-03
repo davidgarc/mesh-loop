@@ -373,6 +373,21 @@ federation_target_cluster_conforms() {
   [[ "${actual_image}" == "${FEDERATION_NODE_IMAGE}" ]] || return 1
 }
 
+federation_wait_for_target_conformance() {
+  local cluster="$1"
+  local attempts="${2:-30}"
+  local _
+
+  # Kind/API readiness can precede simultaneous visibility of Docker's label,
+  # image, and network metadata after a full node restart. This is read-only:
+  # a genuinely nonconforming target remains a hard failure.
+  for _ in $(seq 1 "${attempts}"); do
+    federation_target_cluster_conforms "${cluster}" && return 0
+    sleep 1
+  done
+  return 1
+}
+
 federation_ensure_network() {
   local cluster="$1"
   local network

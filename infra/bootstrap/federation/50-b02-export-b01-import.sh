@@ -12,8 +12,8 @@ federation_ensure_docker_running
 
 for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
   context="$(federation_kind_context "${cluster}")"
-  federation_target_cluster_owned "${cluster}" || \
-    federation_die "${cluster} is not an exact federation-owned target; refusing P3 mutation"
+  federation_wait_for_target_conformance "${cluster}" 30 || \
+    federation_die "${cluster} is not an exact conforming federation target; refusing P3 mutation"
   mesh_config="$(kubectl --context "${context}" -n istio-system get configmap istio -o jsonpath='{.data.mesh}')"
   if grep -Eq 'caCertificates:|trustDomainAliases:' <<<"${mesh_config}"; then
     federation_die "${cluster} already has foreign-root or trust-alias state; P3 requires local roots only"

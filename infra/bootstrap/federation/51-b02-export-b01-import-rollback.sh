@@ -11,8 +11,8 @@ done
 federation_ensure_docker_running
 
 for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
-  federation_target_cluster_owned "${cluster}" || \
-    federation_die "${cluster} is not an exact federation-owned target; refusing P3 rollback"
+  federation_wait_for_target_conformance "${cluster}" 30 || \
+    federation_die "${cluster} is not an exact conforming federation target; refusing P3 rollback"
 done
 
 for source in b01-a b01-b; do
