@@ -16,6 +16,7 @@ phase="${P5_EVIDENCE_PHASE:-unspecified}"
 convergence_started="${P5_RECONCILE_STARTED_EPOCH:-$(date +%s)}"
 [[ "${convergence_started}" =~ ^[0-9]+$ ]] || fail 'P5_RECONCILE_STARTED_EPOCH must be a Unix epoch integer'
 principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout'
+policy_principal='b01.mesh.local/ns/checkout/sa/checkout'
 sibling_principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling'
 wrong_principal='spiffe://b01.mesh.local/ns/checkout-wrong/sa/checkout-wrong'
 negative_san='spiffe://b02.mesh.local/ns/pricing-negative/sa/pricing-negative'
@@ -161,7 +162,12 @@ probe_reverse_absent() {
   set -e
   ! grep -Fq 'HTTP_CODE=200' <<<"${response}" || fail "${owner}->${host} unexpectedly had a reverse success route"
   ! grep -Fq '"domain":"B01"' <<<"${response}" || fail "${owner}->${host} returned a B01 application marker"
-  source_line="$(kubectl --context "kind-${owner}" -n pricing logs "${client}" -c istio-proxy --since=5m 2>/dev/null | grep -F "probe=${probe_id}" | tail -n 1 || true)"
+  source_line=''
+  for _ in $(seq 1 20); do
+    source_line="$(kubectl --context "kind-${owner}" -n pricing logs "${client}" -c istio-proxy --since=5m 2>/dev/null | grep -F "probe=${probe_id}" | tail -n 1 || true)"
+    [[ "${status}" != '0' || -n "${source_line}" ]] && break
+    sleep 1
+  done
   if [[ "${status}" == '0' ]]; then
     [[ -n "${source_line}" ]] || fail "${owner}->${host} reverse rejection lacks source-sidecar evidence"
     ! grep -Fq 'code=200' <<<"${source_line}" || fail "${owner}->${host} reverse source sidecar recorded 200"
@@ -195,7 +201,7 @@ for owner in b02-a b02-b; do
   [[ "${names}" == "${expected_names}" ]] || fail "${owner} policy inventory drifted: ${names:-none}"
   if [[ "${expectation}" == 'grant' ]]; then
     grant_json="$(kubectl --context "kind-${owner}" -n pricing get authorizationpolicy pricing-allow-exact-b01-checkout -o json)"
-    jq -e --arg p "${principal}" '.spec.action == "ALLOW" and .spec.selector.matchLabels == {"app":"pricing"} and .spec.rules == [{"from":[{"source":{"principals":[$p]}}]}]' >/dev/null <<<"${grant_json}" || fail "${owner} grant is not exact"
+    jq -e --arg p "${policy_principal}" '.spec.action == "ALLOW" and .spec.selector.matchLabels == {"app":"pricing"} and .spec.rules == [{"from":[{"source":{"principals":[$p]}}]}]' >/dev/null <<<"${grant_json}" || fail "${owner} grant is not exact"
   fi
 done
 

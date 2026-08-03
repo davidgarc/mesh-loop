@@ -16,4 +16,6 @@ spec:
     - from:
         - source:
             principals:
-              - spiffe://b01.mesh.local/ns/checkout/sa/checkout
+              # Istio source.principals uses <trust-domain>/ns/.../sa/...
+              # and compiles it to the full spiffe:// URI in Envoy RBAC.
+              - b01.mesh.local/ns/checkout/sa/checkout

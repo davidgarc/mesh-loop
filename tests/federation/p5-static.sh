@@ -7,7 +7,7 @@ BASE_SHA='39a6a0845d16d84bc1237571792922647115404f'
 p5_root='gitops/federation/federation/b01-to-b02'
 grant="${p5_root}/b02-authorization/pricing-exact-allow.yaml"
 negative_deny="${p5_root}/b02-authorization/pricing-negative-default-deny.yaml"
-principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout'
+principal='b01.mesh.local/ns/checkout/sa/checkout'
 
 fail() { printf 'FAIL P5 static: %s\n' "$*" >&2; exit 1; }
 for command_name in git jq rg yq; do command -v "${command_name}" >/dev/null 2>&1 || fail "missing ${command_name}"; done
