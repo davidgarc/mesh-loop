@@ -12,6 +12,22 @@ fail() {
   exit 1
 }
 
+wait_for_target_conformance() {
+  local cluster="$1"
+
+  # A freshly created Kind node can report Ready just before Docker's network
+  # attachment metadata and Kind inventory are simultaneously observable.
+  # Bound that control-plane race; never repair or rewrite a nonconforming
+  # target in the acceptance test.
+  for _ in {1..30}; do
+    if federation_target_cluster_conforms "${cluster}"; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 tests/federation/static.sh
 federation_require_runtime_cmds
 federation_ensure_docker_running
@@ -32,7 +48,7 @@ actual_networks="$(docker network ls --format '{{.Name}}' | grep '^mesh-loop-fed
 
 printf '%-8s %-36s %-18s %-36s %s\n' 'CLUSTER' 'CLUSTER_UID' 'READY' 'NETWORK' 'DOMAIN/ROLE'
 for cluster in "${FEDERATION_CLUSTERS[@]}"; do
-  federation_target_cluster_conforms "${cluster}" || fail "${cluster} does not conform to its exact target network/image"
+  wait_for_target_conformance "${cluster}" || fail "${cluster} does not conform to its exact target network/image"
   context="$(federation_kind_context "${cluster}")"
   network="$(federation_cluster_network "${cluster}")"
   domain="$(federation_cluster_domain "${cluster}")"
