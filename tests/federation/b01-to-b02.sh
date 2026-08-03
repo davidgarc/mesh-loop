@@ -266,7 +266,7 @@ probe_tls_verification_failure() {
 }
 
 for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
-  federation_target_cluster_owned "${cluster}" || fail "${cluster} is not an exact federation-owned target"
+  federation_wait_for_target_conformance "${cluster}" 30 || fail "${cluster} is not an exact conforming federation target"
   context="$(federation_kind_context "${cluster}")"
   mesh_config="$(kubectl --context "${context}" -n istio-system get configmap istio -o jsonpath='{.data.mesh}')"
   if grep -Eq 'caCertificates:|trustDomainAliases:' <<<"${mesh_config}"; then

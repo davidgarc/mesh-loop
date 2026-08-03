@@ -139,6 +139,22 @@ gateway_pod() {
   kubectl --context "$(federation_kind_context "$1")" -n istio-system get pod -l istio=eastwestgateway -o jsonpath='{.items[0].metadata.name}'
 }
 
+gateway_received_bytes() {
+  local owner="$1"
+  local gateway="$2"
+  local host
+  host="$(federation_p3_service_host "${owner}")"
+  kubectl --context "kind-${owner}" -n istio-system exec "${gateway}" -c istio-proxy -- \
+    curl --silent --show-error 'http://127.0.0.1:15000/stats?format=json' 2>/dev/null | \
+    jq --arg host "${host}" '
+      [.stats[]?
+       | select((.name? | type) == "string")
+       | select(.name | contains("istio_tcp_received_bytes_total"))
+       | select(.name | contains($host))
+       | .value] | add // 0
+    '
+}
+
 assert_p3_route() {
   local source="$1"
   local owner="$2"
@@ -198,20 +214,18 @@ probe_default_deny() {
   local source_line=''
   local destination_line=''
   local gateway
-  local destination_ip
-  local gateway_since
-  local gateway_line=''
+  local gateway_bytes_before
+  local gateway_bytes_after
 
   host="$(federation_p3_service_host "${owner}")"
   vip="$(federation_p3_service_vip "${owner}")"
   gateway_ip="$(federation_p3_gateway_ip "${owner}")"
   gateway="$(gateway_pod "${owner}")"
-  destination_ip="$(kubectl --context "kind-${owner}" -n pricing get pod "${destination}" -o jsonpath='{.status.podIP}')"
   probe_id="p4-${source}-to-${owner}-$$-$(date +%s)"
   before_logs="$(kubectl --context "kind-${owner}" -n pricing logs "${destination}" -c echo 2>/dev/null || true)"
   state_before="$(kubectl --context "kind-${owner}" -n pricing get pod "${destination}" -o json | \
     jq -r '.metadata.uid + ":" + (([.status.containerStatuses[]? | select(.name == "echo") | .restartCount][0] // 0) | tostring)')"
-  gateway_since="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+  gateway_bytes_before="$(gateway_received_bytes "${owner}" "${gateway}")"
   set +e
   response="$(kubectl --context "kind-${source}" -n checkout exec "${client}" -c curl -- \
     curl --silent --show-error --max-time 20 --resolve "${host}:80:${vip}" \
@@ -241,13 +255,14 @@ probe_default_deny() {
   grep -Fq 'downstream_peer=spiffe://b01.mesh.local/ns/checkout/sa/checkout' <<<"${destination_line}" || \
     fail "${source}->${host} B02 sidecar did not authenticate the original exact B01 workload principal"
 
+  gateway_bytes_after="${gateway_bytes_before}"
   for _ in $(seq 1 20); do
-    gateway_line="$(kubectl --context "kind-${owner}" -n istio-system logs "${gateway}" -c istio-proxy \
-      --since-time "${gateway_since}" 2>/dev/null | grep -F "upstream=${destination_ip}:8080" | tail -n 1 || true)"
-    [[ -n "${gateway_line}" ]] && break
+    gateway_bytes_after="$(gateway_received_bytes "${owner}" "${gateway}")"
+    [[ "${gateway_bytes_after}" -gt "${gateway_bytes_before}" ]] && break
     sleep 1
   done
-  [[ -n "${gateway_line}" ]] || fail "${source}->${host} lacks P3 gateway traversal evidence"
+  [[ "${gateway_bytes_after}" -gt "${gateway_bytes_before}" ]] || \
+    fail "${source}->${host} did not increase the exact gateway destination byte counter"
 
   after_logs="$(kubectl --context "kind-${owner}" -n pricing logs "${destination}" -c echo 2>/dev/null || true)"
   state_after="$(kubectl --context "kind-${owner}" -n pricing get pod "${destination}" -o json | \
@@ -282,10 +297,12 @@ for cluster in b02-a b02-b; do
   assert_binding "${cluster}" "${FEDERATION_B01_TRUST_DOMAIN}" "${b01_fp}" "${render_dir}/b02-trust-b01.yaml"
   assert_default_deny "${cluster}"
 done
-for cluster in b01-a b01-b mgmt; do
+for cluster in b01-a b01-b; do
   [[ "$(kubectl --context "kind-${cluster}" get authorizationpolicy -A -o json | jq '.items | length')" == '0' ]] || \
     fail "${cluster} contains authorization outside B02 ownership"
 done
+[[ -z "$(kubectl --context kind-mgmt get namespace istio-system --ignore-not-found -o name)" ]] || \
+  fail 'mgmt unexpectedly contains Istio or authorization state'
 
 client_a="$(client_pod b01-a)"
 client_b="$(client_pod b01-b)"

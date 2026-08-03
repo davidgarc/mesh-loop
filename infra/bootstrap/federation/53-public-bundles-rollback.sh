@@ -60,6 +60,34 @@ for _ in $(seq 1 120); do
 done
 [[ "${converged}" == 'true' ]] || federation_die 'P4 rollback did not converge all participating proxies to local-only trust'
 
+# Trust removal cannot invalidate an already established mTLS connection. Ask
+# only the two B01 client proxies to exit after their one-root SDS view is
+# effective; kubelet restarts the native sidecar in the same Pod and closes all
+# pre-rollback TLS sessions without changing application or Deployment state.
+for cluster in b01-a b01-b; do
+  context="kind-${cluster}"
+  pod="$(kubectl --context "${context}" -n checkout get pod -l app=checkout-client -o jsonpath='{.items[0].metadata.name}')"
+  restart_before="$(kubectl --context "${context}" -n checkout get pod "${pod}" -o json | \
+    jq '[((.status.containerStatuses // []) + (.status.initContainerStatuses // []))[] | select(.name == "istio-proxy") | .restartCount][0] // 0')"
+  federation_log "Closing pre-rollback mTLS sessions in ${cluster}/${pod}"
+  kubectl --context "${context}" -n checkout exec "${pod}" -c istio-proxy -- \
+    curl --silent --request POST http://127.0.0.1:15000/quitquitquit >/dev/null 2>&1 || true
+  restarted='false'
+  for _ in $(seq 1 60); do
+    restart_after="$(kubectl --context "${context}" -n checkout get pod "${pod}" -o json | \
+      jq '[((.status.containerStatuses // []) + (.status.initContainerStatuses // []))[] | select(.name == "istio-proxy") | .restartCount][0] // 0')"
+    ready="$(kubectl --context "${context}" -n checkout get pod "${pod}" -o json | \
+      jq -r '[.status.conditions[]? | select(.type == "Ready") | .status][0] // "False"')"
+    if [[ "${restart_after}" -gt "${restart_before}" && "${ready}" == 'True' && \
+          "$(proxy_root_count "${context}" "${pod}.checkout" || true)" == '1' ]]; then
+      restarted='true'
+      break
+    fi
+    sleep 2
+  done
+  [[ "${restarted}" == 'true' ]] || federation_die "${cluster}/${pod} did not restart into local-only trust"
+done
+
 for cluster in b02-a b02-b; do
   context="$(federation_kind_context "${cluster}")"
   kubectl --context "${context}" delete \
