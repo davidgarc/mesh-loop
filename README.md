@@ -101,7 +101,12 @@ The supported lifecycle is:
 - `apps/`: source for the checkout, pricing, and inventory demo apps.
 - `demos/`: scripted demo helpers for failover, traffic shifting, and tracing.
 - `tests/`: smoke, end-to-end, and phase acceptance tests.
-- `docs/`: architecture, demo script, runbook, decisions, and build log.
+- [`docs/`](docs/README.md): current architecture, canonical target
+  specification, demo script, runbook, decisions, and build log.
+
+The current three-cluster ambient environment remains the rollback baseline.
+The approved but not-yet-implemented five-cluster sidecar target is defined in
+the [canonical implementation specification](docs/mesh-loop-implementation-spec.md).
 
 ## GitOps Model
 
