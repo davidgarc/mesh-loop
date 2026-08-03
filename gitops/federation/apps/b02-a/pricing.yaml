@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pricing
+  labels:
+    istio-injection: enabled
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pricing
+  namespace: pricing
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing
+  namespace: pricing
+  labels:
+    app: pricing
+spec:
+  selector:
+    app: pricing
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing
+  namespace: pricing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing
+      mesh-loop.dev/cluster: b02-a
+  template:
+    metadata:
+      labels:
+        app: pricing
+        mesh-loop.dev/cluster: b02-a
+      annotations:
+        proxy.istio.io/config: '{"proxyMetadata":{"PROXY_CONFIG_XDS_AGENT":"true"}}'
+    spec:
+      serviceAccountName: pricing
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0
+          args:
+            - -listen=:8080
+            - -text={"domain":"B02","cluster":"b02-a","service":"pricing"}
+          ports:
+            - name: http
+              containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-b02-a
+  namespace: pricing
+  labels:
+    app: pricing
+    mesh-loop.dev/endpoint-cluster: b02-a
+spec:
+  selector:
+    app: pricing
+    mesh-loop.dev/cluster: b02-a
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-client
+  namespace: pricing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing-client
+      mesh-loop.dev/cluster: b02-a
+  template:
+    metadata:
+      labels:
+        app: pricing-client
+        mesh-loop.dev/cluster: b02-a
+      annotations:
+        proxy.istio.io/config: '{"proxyMetadata":{"PROXY_CONFIG_XDS_AGENT":"true"}}'
+    spec:
+      serviceAccountName: pricing
+      containers:
+        - name: curl
+          image: curlimages/curl:8.16.0
+          command: ["sleep", "infinity"]
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: pricing-strict
+  namespace: pricing
+spec:
+  selector:
+    matchLabels:
+      app: pricing
+  mtls:
+    mode: STRICT

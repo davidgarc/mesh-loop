@@ -1,0 +1,17 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: federation-gateways
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.214.255.200-10.214.255.220
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: federation-gateways
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - federation-gateways

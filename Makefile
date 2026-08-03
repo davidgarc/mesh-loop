@@ -7,7 +7,8 @@ LOG_DIR := .logs
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
 	acceptance-phase10 acceptance-phase11 federation-preflight federation-up \
-	federation-status federation-acceptance-p1 federation-down federation-nuke
+	federation-pki federation-gitops federation-in-domain federation-status \
+	federation-acceptance-p1 federation-acceptance-p2 federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -73,8 +74,17 @@ nuke: ## Fully remove demo runtime artifacts and local images.
 federation-preflight: ## Validate a clean or complete isolated five-cluster target.
 	@infra/bootstrap/federation/00-preflight.sh
 
-federation-up: ## Create or resume the isolated five-cluster federation topology (P1 only).
-	$(call run_logged,infra/bootstrap/federation/10-kind.sh)
+federation-up: ## Create or resume the isolated P2 sidecar multicluster target.
+	$(call run_logged,infra/bootstrap/federation/10-kind.sh && infra/bootstrap/federation/20-pki.sh && infra/bootstrap/federation/30-gitops.sh && infra/bootstrap/federation/40-in-domain-remote-secrets.sh)
+
+federation-pki: ## Generate and install only the P2 domain and cluster-local PKI.
+	$(call run_logged,infra/bootstrap/federation/20-pki.sh)
+
+federation-gitops: ## Reconcile the P2 sidecar control planes, gateways, and workloads.
+	$(call run_logged,infra/bootstrap/federation/30-gitops.sh)
+
+federation-in-domain: ## Install only the two same-domain Istio remote-secret pairs.
+	$(call run_logged,infra/bootstrap/federation/40-in-domain-remote-secrets.sh)
 
 federation-status: ## Print the scoped five-cluster topology and management-custody status.
 	@infra/bootstrap/federation/status.sh
@@ -83,10 +93,15 @@ federation-acceptance-p1: ## Validate the static and live P1 topology gates.
 	@tests/federation/static.sh
 	@tests/federation/topology.sh
 
+federation-acceptance-p2: ## Validate P2 PKI custody and in-domain sidecar multicluster behavior.
+	@tests/federation/static.sh
+	@tests/federation/pki-boundaries.sh
+	@tests/federation/in-domain-multicluster.sh
+
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
 
-federation-nuke: ## Remove only P1 federation runtime state; later phases may extend this scope.
+federation-nuke: ## Remove only federation target runtime state; preserve the ambient baseline.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
 
 demo-zero-trust: ## Run the zero-trust access-flow demo.

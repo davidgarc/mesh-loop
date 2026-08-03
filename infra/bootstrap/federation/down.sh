@@ -49,4 +49,16 @@ if (( rc != 0 )); then
   federation_die 'scoped teardown was incomplete; conflicting resources were left untouched'
 fi
 
-federation_log 'Removed only the exact federation-profile clusters and networks'
+state_dir="$(federation_state_dir)"
+for runtime_dir in "${state_dir}/pki" "${state_dir}/rendered"; do
+  case "${runtime_dir}" in
+    "${ROOT_DIR}/.demo/federation/pki" | "${ROOT_DIR}/.demo/federation/rendered") ;;
+    *) federation_die "refusing unsafe runtime cleanup path: ${runtime_dir}" ;;
+  esac
+  if [[ -e "${runtime_dir}" ]]; then
+    federation_log "Removing P2 runtime-only state ${runtime_dir}"
+    rm -rf -- "${runtime_dir}"
+  fi
+done
+
+federation_log 'Removed only the exact federation-profile clusters, networks, and P2 PKI/rendered runtime state'

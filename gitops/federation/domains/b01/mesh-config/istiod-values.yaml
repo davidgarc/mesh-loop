@@ -1,0 +1,22 @@
+global:
+  meshID: b01-mesh
+  istioNamespace: istio-system
+meshConfig:
+  trustDomain: b01.mesh.local
+  defaultConfig:
+    proxyMetadata:
+      PROXY_CONFIG_XDS_AGENT: "true"
+  accessLogFile: /dev/stdout
+  accessLogFormat: |
+    [%START_TIME%] probe=%REQ(X-MESH-LOOP-PROBE-ID)% method=%REQ(:METHOD)% path=%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% authority=%REQ(:AUTHORITY)% code=%RESPONSE_CODE% details=%RESPONSE_CODE_DETAILS% downstream_peer=%DOWNSTREAM_PEER_URI_SAN% upstream_peer=%UPSTREAM_PEER_URI_SAN% upstream=%UPSTREAM_HOST%
+pilot:
+  autoscaleEnabled: false
+  replicaCount: 1
+  env:
+    ISTIO_MULTIROOT_MESH: "true"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi

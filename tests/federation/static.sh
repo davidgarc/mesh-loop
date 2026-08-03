@@ -11,10 +11,10 @@ BASELINE_SHA="2228362abe9a8c14995b299fffe6e5f58bae6c56"
 expected_clusters=(mgmt b01-a b01-b b02-a b02-b)
 expected_networks=(mesh-loop-federation-mgmt mesh-loop-federation-b01-a mesh-loop-federation-b01-b mesh-loop-federation-b02-a mesh-loop-federation-b02-b)
 expected_network_subnets=(10.211.0.0/16 10.212.0.0/16 10.213.0.0/16 10.214.0.0/16 10.215.0.0/16)
-expected_scripts=(common.sh 00-preflight.sh 10-kind.sh status.sh down.sh)
+expected_scripts=(common.sh 00-preflight.sh 10-kind.sh 20-pki.sh 30-gitops.sh 40-in-domain-remote-secrets.sh status.sh down.sh)
 
 fail() {
-  printf 'FAIL P1 static: %s\n' "$*" >&2
+  printf 'FAIL P2 static: %s\n' "$*" >&2
   exit 1
 }
 
@@ -24,6 +24,13 @@ fail() {
 [[ "${FEDERATION_NODE_IMAGE}" == 'kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f' ]] || fail 'node image digest drifted'
 [[ "${FEDERATION_ISTIO_VERSION}" == '1.30.3' ]] || fail 'Istio target pin drifted'
 [[ "${FEDERATION_GATEWAY_API_VERSION}" == 'v1.5.1' ]] || fail 'Gateway API target pin drifted'
+[[ "${FEDERATION_IN_DOMAIN_REMOTE_PAIRS[*]}" == 'b01-a:b01-b b01-b:b01-a b02-a:b02-b b02-b:b02-a' ]] || \
+  fail 'remote-secret graph is not the exact two in-domain pairs'
+[[ "${FEDERATION_B01_MESH_ID}" == 'b01-mesh' && "${FEDERATION_B02_MESH_ID}" == 'b02-mesh' ]] || fail 'mesh IDs drifted'
+[[ "${FEDERATION_B01_TRUST_DOMAIN}" == 'b01.mesh.local' && "${FEDERATION_B02_TRUST_DOMAIN}" == 'b02.mesh.local' ]] || \
+  fail 'trust domains drifted'
+[[ "${FEDERATION_B01_MESH_ID}" != "${FEDERATION_B02_MESH_ID}" ]] || fail 'B01/B02 mesh IDs must differ'
+[[ "${FEDERATION_B01_TRUST_DOMAIN}" != "${FEDERATION_B02_TRUST_DOMAIN}" ]] || fail 'B01/B02 trust domains must differ'
 
 for index in 0 1 2 3 4; do
   cluster="${expected_clusters[${index}]}"
@@ -60,6 +67,8 @@ for script in "${expected_scripts[@]}"; do
 done
 bash -n tests/federation/static.sh
 bash -n tests/federation/topology.sh
+bash -n tests/federation/pki-boundaries.sh
+bash -n tests/federation/in-domain-multicluster.sh
 bash -n tests/federation/cleanup.sh
 
 if command -v shellcheck >/dev/null 2>&1; then
@@ -70,11 +79,61 @@ if rg -n -i '(ambient|ztunnel|waypoint|trustDomainAliases)' infra/kind/federatio
   fail 'target Kind configuration contains a prohibited data-plane mode or trust alias'
 fi
 if rg -n '(BEGIN ([A-Z]+ )?PRIVATE KEY|client-key-data:|client-certificate-data:|token:)' \
-  infra/kind/federation infra/bootstrap/federation; then
-  fail 'tracked federation topology contains private-key, kubeconfig, or bearer-token content'
+  infra/kind/federation infra/bootstrap/federation gitops/federation; then
+  fail 'tracked federation target contains private-key, kubeconfig, or bearer-token content'
 fi
 
-for target in federation-preflight federation-up federation-status federation-acceptance-p1 federation-down federation-nuke; do
+federation_yaml_count="$(rg --files gitops/federation -g '*.yaml' | wc -l | tr -d ' ')"
+[[ "${federation_yaml_count}" == '16' ]] || fail "expected 16 P2 YAML manifests; found ${federation_yaml_count}"
+if command -v yq >/dev/null 2>&1; then
+  while IFS= read -r manifest; do
+    yq eval '.' "${manifest}" >/dev/null || fail "YAML parse failed for ${manifest}"
+  done < <(rg --files gitops/federation -g '*.yaml' | sort)
+fi
+
+for domain in b01 b02; do
+  values="gitops/federation/domains/${domain}/mesh-config/istiod-values.yaml"
+  grep -Fq "meshID: ${domain}-mesh" "${values}" || fail "${domain} mesh ID is not exact"
+  grep -Fq "trustDomain: ${domain}.mesh.local" "${values}" || fail "${domain} trust domain is not exact"
+  grep -Fq 'ISTIO_MULTIROOT_MESH: "true"' "${values}" || fail "${domain} lacks the Istiod multi-root gate"
+  grep -Fq 'PROXY_CONFIG_XDS_AGENT: "true"' "${values}" || fail "${domain} lacks the sidecar XDS-agent gate"
+  grep -Fq 'probe=%REQ(X-MESH-LOOP-PROBE-ID)%' "${values}" || fail "${domain} access log lacks a probe correlation ID"
+  gateway="gitops/federation/domains/${domain}/mesh-config/eastwest-gateway.yaml"
+  grep -Fq 'number: 15443' "${gateway}" || fail "${domain} east-west gateway lacks port 15443"
+  grep -Fq 'mode: AUTO_PASSTHROUGH' "${gateway}" || fail "${domain} east-west gateway is not pass-through"
+done
+
+for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
+  app="$(federation_cluster_app_name "${cluster}")"
+  platform="gitops/federation/platform/${cluster}/istiod-values.yaml"
+  workload="gitops/federation/apps/${cluster}/${app}.yaml"
+  grep -Fq "clusterName: ${cluster}" "${platform}" || fail "${cluster} clusterName drifted"
+  grep -Fq "network: $(federation_cluster_mesh_network "${cluster}")" "${platform}" || fail "${cluster} mesh network drifted"
+  [[ "$(grep -c 'PROXY_CONFIG_XDS_AGENT' "${workload}")" == '2' ]] || fail "${cluster} must pin XDS-agent metadata on both workload deployments"
+  grep -Fq "mesh-loop.dev/cluster: ${cluster}" "${workload}" || fail "${cluster} workload marker is absent"
+  grep -Fq "name: ${app}-${cluster}" "${workload}" || fail "${cluster} lacks its deterministic endpoint service"
+  grep -Fq 'mode: STRICT' "${workload}" || fail "${cluster} service is not strict mTLS"
+done
+
+if rg -n 'istio\.io/dataplane-mode:[[:space:]]*ambient|kind:[[:space:]]*(Waypoint|AuthorizationPolicy|ServiceEntry)|trustDomainAliases|caCertificates|spiffe://' \
+  gitops/federation; then
+  fail 'P2 manifests contain ambient, authorization, service import, foreign bundle, alias, or explicit foreign identity state'
+fi
+if rg -n -i '(ztunnel|waypoint)' gitops/federation -g '*.yaml'; then
+  fail 'P2 manifests contain a prohibited ambient component'
+fi
+if rg -n '(credentialName:|mode:[[:space:]]*(SIMPLE|MUTUAL)|http:|http2:)' \
+  gitops/federation/domains/*/mesh-config/eastwest-gateway.yaml; then
+  fail 'P2 east-west gateways contain terminating or HTTP behavior'
+fi
+if rg -n 'b02|pricing' gitops/federation/domains/b01 gitops/federation/platform/b01-* gitops/federation/apps/b01-*; then
+  fail 'B01 desired state contains a B02 hostname, trust, route, or workload reference'
+fi
+if rg -n 'b01|checkout' gitops/federation/domains/b02 gitops/federation/platform/b02-* gitops/federation/apps/b02-*; then
+  fail 'B02 desired state contains a B01 hostname, trust, route, or workload reference'
+fi
+
+for target in federation-preflight federation-up federation-pki federation-gitops federation-in-domain federation-status federation-acceptance-p1 federation-acceptance-p2 federation-down federation-nuke; do
   grep -Eq "^${target}:" Makefile || fail "Makefile is missing ${target}"
 done
 federation_make="$(awk '
@@ -98,4 +157,4 @@ while IFS= read -r path; do
 done < <(git ls-tree -r --name-only "${BASELINE_SHA}" -- "${baseline_paths[@]}")
 
 git diff --check || fail 'git diff --check failed'
-printf 'PASS P1 static: exact additive topology, pins, scope, and lifecycle safety\n'
+printf 'PASS P2 static: isolated roots/issuers, sidecar meshes, in-domain discovery graph, manifests, and lifecycle safety\n'

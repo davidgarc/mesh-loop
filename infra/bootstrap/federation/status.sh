@@ -72,6 +72,30 @@ if (( mgmt_reachable == 1 )); then
   fi
 fi
 
+printf '\n%-8s %-12s %-21s %-21s %-12s %s\n' 'CLUSTER' 'MESH' 'TRUST DOMAIN' 'ISTIO NETWORK' 'SIDECARS' 'REMOTE PEER'
+for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
+  context="$(federation_kind_context "${cluster}")"
+  mesh="$(federation_cluster_mesh_id "${cluster}")"
+  trust_domain="$(federation_cluster_trust_domain "${cluster}")"
+  mesh_network="$(federation_cluster_mesh_network "${cluster}")"
+  peer="$(federation_cluster_peer "${cluster}")"
+  if ! kubectl --context "${context}" get --raw=/readyz --request-timeout=3s >/dev/null 2>&1; then
+    printf '%-8s %-12s %-21s %-21s %-12s %s\n' "${cluster}" "${mesh}" "${trust_domain}" "${mesh_network}" '-' '-'
+    rc=1
+    continue
+  fi
+  sidecars="$(kubectl --context "${context}" get pods -A \
+    -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.name}{"\n"}{end}{end}' 2>/dev/null | grep -c '^istio-proxy$' || true)"
+  remote_names="$(kubectl --context "${context}" -n istio-system get secrets -l 'istio/multiCluster=true' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | sort)"
+  [[ "${remote_names}" == "istio-remote-secret-${peer}" ]] || rc=1
+  if ! kubectl --context "${context}" -n istio-system get secret cacerts >/dev/null 2>&1; then
+    rc=1
+  fi
+  printf '%-8s %-12s %-21s %-21s %-12s %s\n' \
+    "${cluster}" "${mesh}" "${trust_domain}" "${mesh_network}" "${sidecars}" "${remote_names:-missing}"
+done
+
 printf 'pins: kind=%s kubernetes=%s istio=%s gateway-api=%s metallb=%s argocd=%s\n' \
   "${FEDERATION_KIND_VERSION}" "${FEDERATION_KUBERNETES_VERSION}" "${FEDERATION_ISTIO_VERSION}" \
   "${FEDERATION_GATEWAY_API_VERSION}" "${FEDERATION_METALLB_VERSION}" "${FEDERATION_ARGOCD_VERSION}"

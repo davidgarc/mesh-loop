@@ -7,6 +7,7 @@
 FEDERATION_CLUSTERS=(mgmt b01-a b01-b b02-a b02-b)
 FEDERATION_WORKLOAD_CLUSTERS=(b01-a b01-b b02-a b02-b)
 FEDERATION_BASELINE_CLUSTERS=(mgmt east west)
+FEDERATION_IN_DOMAIN_REMOTE_PAIRS=(b01-a:b01-b b01-b:b01-a b02-a:b02-b b02-b:b02-a)
 
 FEDERATION_KIND_VERSION="v0.31.0"
 FEDERATION_KUBERNETES_VERSION="v1.35.0"
@@ -18,6 +19,11 @@ FEDERATION_ISTIO_VERSION="1.30.3"
 FEDERATION_GATEWAY_API_VERSION="v1.5.1"
 FEDERATION_METALLB_VERSION="v0.15.3"
 FEDERATION_ARGOCD_VERSION="v3.3.7"
+
+FEDERATION_B01_MESH_ID="b01-mesh"
+FEDERATION_B02_MESH_ID="b02-mesh"
+FEDERATION_B01_TRUST_DOMAIN="b01.mesh.local"
+FEDERATION_B02_TRUST_DOMAIN="b02.mesh.local"
 
 federation_log() {
   printf '[mesh-loop] federation: %s\n' "$*"
@@ -92,6 +98,65 @@ federation_cluster_role() {
   esac
 }
 
+federation_domain_label() {
+  case "$1" in
+    b01) printf '%s\n' 'B01' ;;
+    b02) printf '%s\n' 'B02' ;;
+    *) federation_die "unknown federation domain: $1" ;;
+  esac
+}
+
+federation_cluster_mesh_id() {
+  case "$1" in
+    b01-a | b01-b) printf '%s\n' "${FEDERATION_B01_MESH_ID}" ;;
+    b02-a | b02-b) printf '%s\n' "${FEDERATION_B02_MESH_ID}" ;;
+    mgmt) printf '%s\n' 'none' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_trust_domain() {
+  case "$1" in
+    b01-a | b01-b) printf '%s\n' "${FEDERATION_B01_TRUST_DOMAIN}" ;;
+    b02-a | b02-b) printf '%s\n' "${FEDERATION_B02_TRUST_DOMAIN}" ;;
+    mgmt) printf '%s\n' 'none' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_mesh_network() {
+  case "$1" in
+    b01-a) printf '%s\n' 'b01-a-network' ;;
+    b01-b) printf '%s\n' 'b01-b-network' ;;
+    b02-a) printf '%s\n' 'b02-a-network' ;;
+    b02-b) printf '%s\n' 'b02-b-network' ;;
+    mgmt) printf '%s\n' 'none' ;;
+    *) federation_die "unknown federation cluster: $1" ;;
+  esac
+}
+
+federation_cluster_peer() {
+  case "$1" in
+    b01-a) printf '%s\n' 'b01-b' ;;
+    b01-b) printf '%s\n' 'b01-a' ;;
+    b02-a) printf '%s\n' 'b02-b' ;;
+    b02-b) printf '%s\n' 'b02-a' ;;
+    *) federation_die "cluster $1 has no in-domain workload peer" ;;
+  esac
+}
+
+federation_cluster_app_namespace() {
+  case "$1" in
+    b01-a | b01-b) printf '%s\n' 'checkout' ;;
+    b02-a | b02-b) printf '%s\n' 'pricing' ;;
+    *) federation_die "cluster $1 has no P2 workload namespace" ;;
+  esac
+}
+
+federation_cluster_app_name() {
+  federation_cluster_app_namespace "$1"
+}
+
 federation_kind_context() {
   printf 'kind-%s\n' "$1"
 }
@@ -128,6 +193,57 @@ federation_node_attached_to_network() {
   local network="$2"
   docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "${container}" 2>/dev/null \
     | grep -Fxq "${network}"
+}
+
+federation_node_ipv4_on_network() {
+  local cluster="$1"
+  local network="$2"
+  local container
+  container="$(federation_expected_node_container "${cluster}")"
+  docker inspect -f "{{with index .NetworkSettings.Networks \"${network}\"}}{{.IPAddress}}{{end}}" "${container}"
+}
+
+federation_connect_node_to_network() {
+  local cluster="$1"
+  local network="$2"
+  local container
+  container="$(federation_expected_node_container "${cluster}")"
+  if federation_node_attached_to_network "${container}" "${network}"; then
+    return
+  fi
+  federation_log "Attaching ${container} to same-domain network ${network}"
+  docker network connect "${network}" "${container}"
+}
+
+federation_connect_in_domain_networks() {
+  local cluster
+  local peer
+  for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
+    peer="$(federation_cluster_peer "${cluster}")"
+    federation_connect_node_to_network "${peer}" "$(federation_cluster_network "${cluster}")"
+  done
+}
+
+federation_state_dir() {
+  printf '%s\n' "${ROOT_DIR}/.demo/federation"
+}
+
+federation_istio_platform() {
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) printf '%s\n' 'osx-arm64' ;;
+    Darwin-x86_64) printf '%s\n' 'osx-amd64' ;;
+    Linux-aarch64 | Linux-arm64) printf '%s\n' 'linux-arm64' ;;
+    Linux-x86_64) printf '%s\n' 'linux-amd64' ;;
+    *) federation_die "unsupported host platform: $(uname -s)-$(uname -m)" ;;
+  esac
+}
+
+federation_istio_home() {
+  printf '%s\n' "$(federation_state_dir)/downloads/istio-${FEDERATION_ISTIO_VERSION}"
+}
+
+federation_istioctl() {
+  printf '%s/bin/istioctl\n' "$(federation_istio_home)"
 }
 
 # A cluster is target-owned only when its Kind label and dedicated federation

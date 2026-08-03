@@ -8,7 +8,7 @@ cd "${ROOT_DIR}"
 source "${ROOT_DIR}/infra/bootstrap/federation/common.sh"
 
 fail() {
-  printf 'FAIL P1 cleanup: %s\n' "$*" >&2
+  printf 'FAIL P2 cleanup: %s\n' "$*" >&2
   exit 1
 }
 
@@ -58,10 +58,12 @@ for cluster in "${FEDERATION_CLUSTERS[@]}"; do
   network="$(federation_cluster_network "${cluster}")"
   federation_docker_network_exists "${network}" && fail "target network ${network} survived teardown"
 done
+[[ ! -e "${ROOT_DIR}/.demo/federation/pki" ]] || fail 'P2 PKI runtime state survived teardown'
+[[ ! -e "${ROOT_DIR}/.demo/federation/rendered" ]] || fail 'P2 rendered runtime state survived teardown'
 
 snapshot_non_target_clusters | sort >"${tmp_dir}/post-kind"
 snapshot_non_target_networks | sort >"${tmp_dir}/post-networks"
 cmp -s "${tmp_dir}/pre-kind" "${tmp_dir}/post-kind" || fail 'non-target Kind inventory changed during teardown'
 cmp -s "${tmp_dir}/pre-networks" "${tmp_dir}/post-networks" || fail 'non-target Docker-network inventory changed during teardown'
 
-printf 'PASS P1 cleanup: exact target clusters/networks absent; non-target inventory preserved\n'
+printf 'PASS P2 cleanup: exact target clusters/networks and PKI/rendered state absent; non-target inventory preserved\n'
