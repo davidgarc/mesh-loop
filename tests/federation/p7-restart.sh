@@ -178,6 +178,7 @@ assert_network_attachments() {
         "$(federation_cluster_network "${owner}")" && fail "${cluster} gained direct access to ${owner}'s internal network"
     done
   done
+  return 0
 }
 
 run_full_matrix() {

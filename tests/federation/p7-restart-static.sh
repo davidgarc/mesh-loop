@@ -21,6 +21,7 @@ for required in \
   'federation_connect_in_domain_networks' \
   'federation_connect_p3_edge_networks' \
   'b01-a-control-plane b01-b-control-plane mgmt-control-plane' \
+  'gained direct access to ${owner}' \
   'ISTIO_MULTIROOT_MESH' \
   'PROXY_CONFIG_XDS_AGENT' \
   'istio-system istio-eastwestgateway' \
