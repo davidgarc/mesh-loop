@@ -659,6 +659,45 @@ def test_exact_five_stage_probe_matrix_is_current(catalog: FederationManifestCat
 
 
 @pytest.mark.parametrize(
+    ("stage_prefixes", "current_prefix"),
+    [
+        (("trustless-",), "trustless-"),
+        (("trustless-", "trust-only-"), "trust-only-"),
+        (
+            ("trustless-", "trust-only-", "exact-grant-", "sibling-denied-"),
+            "exact-grant-",
+        ),
+    ],
+)
+def test_exact_cumulative_stage_matrix_is_current(
+    catalog: FederationManifestCatalog,
+    stage_prefixes: tuple[str, ...],
+    current_prefix: str,
+) -> None:
+    evidence = _evidence(REV_A)
+    probes = [
+        probe for probe in evidence.probes if probe.id.startswith(stage_prefixes)
+    ]
+    current_revision = next(
+        probe.desired_revision for probe in probes if probe.id.startswith(current_prefix)
+    )
+    service, _, _, _ = _service(
+        catalog,
+        repository=FakeRepository(_initial_files(catalog), revision=current_revision),
+        evidence=FakeEvidence(
+            evidence.model_copy(
+                update={"desired_revision": current_revision, "probes": probes}
+            )
+        ),
+    )
+
+    effective = service.state().effective
+
+    assert effective.current is True
+    assert len(effective.probes) == len(probes)
+
+
+@pytest.mark.parametrize(
     ("probe_id", "updates"),
     [
         ("trustless-b01-a-b02-a", {"result": "DENIED"}),
@@ -703,7 +742,7 @@ def test_incomplete_probe_matrix_is_never_current(catalog: FederationManifestCat
 
     assert effective.current is False
     assert effective.reason == "INVALID"
-    assert effective.error == "evidence probe matrix must contain exactly 20 rows"
+    assert effective.error == "evidence probe IDs do not match a required cumulative stage matrix"
 
 
 def test_substituted_probe_id_is_never_current(catalog: FederationManifestCatalog) -> None:
@@ -721,7 +760,7 @@ def test_substituted_probe_id_is_never_current(catalog: FederationManifestCatalo
 
     assert effective.current is False
     assert effective.reason == "INVALID"
-    assert effective.error == "evidence probe IDs do not match the required five-stage matrix"
+    assert effective.error == "evidence probe IDs do not match a required cumulative stage matrix"
 
 
 @pytest.mark.parametrize(

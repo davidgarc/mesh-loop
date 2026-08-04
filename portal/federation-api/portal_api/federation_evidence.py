@@ -69,29 +69,47 @@ PROBE_STAGES = (
     ),
 )
 
-EXPECTED_PROBE_IDS = frozenset(
-    f"{stage.id}-{source}-{destination}"
-    for stage in PROBE_STAGES
-    for source in SOURCE_CLUSTERS
-    for destination in DESTINATION_CLUSTERS
-)
 HISTORICAL_REVISION_GROUPS = frozenset({"trustless", "trust-only", "grant"})
+CUMULATIVE_STAGE_MATRICES = (
+    (("trustless",), "trustless"),
+    (("trustless", "trust-only"), "trust-only"),
+    (("trustless", "trust-only", "exact-grant", "sibling-denied"), "grant"),
+    (
+        ("trustless", "trust-only", "exact-grant", "sibling-denied", "revoked"),
+        "revoked",
+    ),
+)
+
+
+def _expected_probe_ids(stage_ids: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(
+        f"{stage_id}-{source}-{destination}"
+        for stage_id in stage_ids
+        for source in SOURCE_CLUSTERS
+        for destination in DESTINATION_CLUSTERS
+    )
 
 
 def validate_probe_matrix(
     probes: list[EffectiveProbeEvidence], payload_desired_revision: str
 ) -> str | None:
-    """Return an error unless probes are the exact five-stage live matrix."""
-    if len(probes) != len(EXPECTED_PROBE_IDS):
-        return f"evidence probe matrix must contain exactly {len(EXPECTED_PROBE_IDS)} rows"
+    """Validate one exact cumulative P6 matrix through its current live stage."""
     probes_by_id = {probe.id: probe for probe in probes}
-    if set(probes_by_id) != EXPECTED_PROBE_IDS:
-        return "evidence probe IDs do not match the required five-stage matrix"
+    selected_stage_ids: tuple[str, ...] | None = None
+    current_revision_group: str | None = None
+    for stage_ids, revision_group in CUMULATIVE_STAGE_MATRICES:
+        expected_ids = _expected_probe_ids(stage_ids)
+        if len(probes) == len(expected_ids) and set(probes_by_id) == expected_ids:
+            selected_stage_ids = stage_ids
+            current_revision_group = revision_group
+            break
+    if selected_stage_ids is None or current_revision_group is None:
+        return "evidence probe IDs do not match a required cumulative stage matrix"
 
-    revisions: dict[str, set[str]] = {
-        group: set() for group in (*HISTORICAL_REVISION_GROUPS, "revoked")
-    }
-    for stage in PROBE_STAGES:
+    active_stages = tuple(stage for stage in PROBE_STAGES if stage.id in selected_stage_ids)
+    revision_groups = tuple(dict.fromkeys(stage.revision_group for stage in active_stages))
+    revisions: dict[str, set[str]] = {group: set() for group in revision_groups}
+    for stage in active_stages:
         for source in SOURCE_CLUSTERS:
             for destination in DESTINATION_CLUSTERS:
                 probe_id = f"{stage.id}-{source}-{destination}"
@@ -114,12 +132,14 @@ def validate_probe_matrix(
     if any(len(group_revisions) != 1 for group_revisions in revisions.values()):
         return "every probe stage must use one internally consistent desired revision"
     stage_revisions = {group: next(iter(values)) for group, values in revisions.items()}
-    if stage_revisions["revoked"] != payload_desired_revision:
-        return "terminal revoked probes must match the payload desired revision"
+    if stage_revisions[current_revision_group] != payload_desired_revision:
+        return "current probe stage must match the payload desired revision"
     if any(
-        stage_revisions[group] == payload_desired_revision for group in HISTORICAL_REVISION_GROUPS
+        stage_revisions[group] == payload_desired_revision
+        for group in HISTORICAL_REVISION_GROUPS
+        if group in stage_revisions and group != current_revision_group
     ):
-        return "non-terminal probe stages must retain historical desired revisions"
+        return "prior probe stages must retain historical desired revisions"
     if len(set(stage_revisions.values())) != len(stage_revisions):
-        return "trustless, trust-only, grant, and revoked stages require distinct revisions"
+        return "cumulative probe stages require distinct revisions"
     return None
