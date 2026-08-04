@@ -90,6 +90,8 @@ fi
 
 kubectl --context kind-mgmt apply \
   -f "${ROOT_DIR}/gitops/federation/platform/mgmt/portal.yaml" >/dev/null
+kubectl --context kind-mgmt -n portal rollout restart deployment/federation-portal-api >/dev/null
+kubectl --context kind-mgmt -n portal rollout restart deployment/federation-portal-web >/dev/null
 kubectl --context kind-mgmt -n portal rollout status deployment/federation-portal-api \
   --timeout=300s >/dev/null
 kubectl --context kind-mgmt -n portal rollout status deployment/federation-portal-web \
