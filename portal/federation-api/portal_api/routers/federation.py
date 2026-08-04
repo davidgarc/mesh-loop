@@ -1,3 +1,5 @@
+"""HTTP routes for the standalone federation API."""
+
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException

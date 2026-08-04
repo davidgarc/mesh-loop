@@ -1,3 +1,5 @@
+"""Public request and response models for the standalone federation API."""
+
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal

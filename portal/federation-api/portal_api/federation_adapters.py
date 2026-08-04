@@ -1,3 +1,5 @@
+"""Runtime-Git, Argo, and evidence adapters for the standalone federation API."""
+
 import base64
 import json
 import os

@@ -1,3 +1,5 @@
+"""Federation desired, reconciled, and effective state orchestration."""
+
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 

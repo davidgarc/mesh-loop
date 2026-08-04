@@ -1,3 +1,5 @@
+"""Topology-locked federation manifest catalog."""
+
 from pathlib import Path
 
 from portal_api.federation_topology import ExactGrant, TrustRelationship

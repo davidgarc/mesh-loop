@@ -1,3 +1,5 @@
+"""Locked B01/B02 federation topology and owner boundaries."""
+
 from dataclasses import dataclass
 
 from portal_api.federation_schemas import DomainRead, WorkloadRead

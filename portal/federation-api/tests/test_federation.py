@@ -1,3 +1,5 @@
+"""Focused state, transition, ownership, and failure tests."""
+
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,7 +14,11 @@ from portal_api.federation_adapters import (
     RepositoryFile,
     RepositorySnapshot,
 )
-from portal_api.federation_manifests import EXACT_ALLOW_MANIFEST, FederationManifestCatalog
+from portal_api.federation_manifests import (
+    EXACT_ALLOW_MANIFEST,
+    FederationManifestCatalog,
+    ManifestCatalogError,
+)
 from portal_api.federation_schemas import (
     ApplicationReconciliation,
     EffectiveDomainEvidence,
@@ -26,6 +32,7 @@ from portal_api.federation_schemas import (
 from portal_api.federation_service import (
     FederationApprovalError,
     FederationConflict,
+    FederationNotFound,
     FederationService,
 )
 from portal_api.federation_topology import GRANTS, TRUST_RELATIONSHIPS
@@ -407,3 +414,96 @@ def test_http_contract_uses_camel_case_and_guided_action(
     assert "effective" in state.json()
     assert action.status_code == 200
     assert action.json()["desired"]["paths"] == list(GRANTS[0].runtime_paths)
+
+
+def test_standalone_app_exposes_only_health_and_federation_routes() -> None:
+    from portal_api.main import app
+
+    paths = sorted(
+        route.path
+        for route in app.routes
+        if not route.path.startswith(("/docs", "/openapi", "/redoc"))
+    )
+
+    assert paths == [
+        "/federation/actions/grant",
+        "/federation/actions/revoke",
+        "/federation/actions/trust-bind",
+        "/federation/actions/trust-remove",
+        "/federation/state",
+        "/healthz",
+    ]
+
+
+def test_absent_evidence_is_never_current(catalog: FederationManifestCatalog) -> None:
+    service, _, _, _ = _service(catalog, evidence=FakeEvidence(None))
+
+    state = service.state()
+
+    assert state.effective.available is False
+    assert state.effective.current is False
+    assert state.effective.reason == "ABSENT"
+
+
+def test_invalid_evidence_scope_is_never_current(catalog: FederationManifestCatalog) -> None:
+    evidence = _evidence(REV_A).model_copy(
+        update={"domains": [EffectiveDomainEvidence(domain_id="b01", root_fingerprints=[])]}
+    )
+    service, _, _, _ = _service(catalog, evidence=FakeEvidence(evidence))
+
+    state = service.state()
+
+    assert state.effective.available is False
+    assert state.effective.current is False
+    assert state.effective.reason == "INVALID"
+
+
+def test_unknown_resource_id_cannot_create_a_grant(catalog: FederationManifestCatalog) -> None:
+    service, repository, _, _ = _service(catalog)
+
+    with pytest.raises(FederationNotFound):
+        service.act("grant", _request("b01-checkout-to-anything", GRANTS[0].owner))
+
+    assert repository.commits == []
+
+
+def test_idempotent_grant_does_not_create_a_revision(
+    catalog: FederationManifestCatalog,
+) -> None:
+    files = _initial_files(catalog)
+    for path in GRANTS[0].runtime_paths:
+        files[path] = EXACT_ALLOW_MANIFEST
+    service, repository, _, _ = _service(catalog, repository=FakeRepository(files))
+
+    response = service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner))
+
+    assert response.desired.changed is False
+    assert response.desired.revision == REV_A
+    assert repository.commits == []
+
+
+def test_trust_catalog_rejects_secret_bearing_configuration(tmp_path: Path) -> None:
+    relationship = TRUST_RELATIONSHIPS[0]
+    path = tmp_path / relationship.id / relationship.clusters[0]
+    path.mkdir(parents=True)
+    (path / "bound.yaml").write_text(
+        "apiVersion: v1\nkind: Secret\nmetadata:\n  name: istio\n  namespace: istio-system\n",
+        encoding="utf-8",
+    )
+    unsafe = FederationManifestCatalog(tmp_path)
+
+    with pytest.raises(ManifestCatalogError, match="prohibited material"):
+        unsafe.trust_manifest(relationship, relationship.clusters[0], bound=True)
+
+
+def test_probe_contract_retains_revision_and_ambiguity_evidence(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, _, _, _ = _service(catalog)
+
+    probe = service.state().effective.probes[0]
+
+    assert probe.desired_revision == REV_A
+    assert probe.evidence_revision == "probe-evidence-1"
+    assert probe.destination_marker == "B02/b02-a/pricing"
+    assert probe.failure_detail == "RBAC access denied"
