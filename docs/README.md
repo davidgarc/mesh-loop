@@ -6,8 +6,10 @@
   is the controlling architecture, implementation sequence, acceptance contract,
   and ownership model for the five-cluster sidecar target.
 
-The target is not the current runtime. Spike 4 is feasibility evidence, not a
-five-cluster product implementation.
+The isolated target is implemented and live-proven through the P7 upgrade
+preflight, but it is not release-accepted. The approval-gated mixed-version
+canary, clean-room lifecycle, final evidence validation, and owner sign-off
+remain blocking. Spike 4 is feasibility evidence, not product acceptance.
 
 ## Current rollback baseline
 
@@ -18,6 +20,12 @@ five-cluster product implementation.
 
 The ambient demo remains the immutable rollback baseline; it is not an
 intermediate version of the five-cluster sidecar target.
+
+## Federation evidence
+
+- [P7 resilience and upgrade preflight](evidence/federation/20260804T173706Z-p7-upgrade-preflight/summary.md)
+  records the accepted rotation, emergency recovery, restart rehearsal, and
+  read-only upgrade preflight. It explicitly remains release-blocked.
 
 ## Decision records and history
 
