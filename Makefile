@@ -20,6 +20,7 @@ LOG_DIR := .logs
 	federation-p7-rotation-prepare federation-p7-rotation-overlap \
 	federation-p7-rotation-b01-a federation-p7-rotation-b01-b \
 	federation-p7-rotation-retire federation-p7-rotation-restore-ttl \
+	federation-p7-rotation-recover-ttl \
 	federation-p7-rotation-rollback federation-p7-emergency-revoke \
 	federation-p7-emergency-recover federation-p7-upgrade-plan \
 	federation-p7-clean-room-plan federation-acceptance-p7 \
@@ -209,6 +210,9 @@ federation-p7-rotation-retire: ## Remove the old B01 root only after the recorde
 
 federation-p7-rotation-restore-ttl: ## Restore normal B01 issuance and prove long-lived new-root leaves.
 	@infra/bootstrap/federation/60-rotation.sh restore-demo-ttl "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-recover-ttl: ## Recover an interrupted rehearsal TTL to exact old-root normal issuance.
+	@infra/bootstrap/federation/60-rotation.sh recover-demo-ttl "$(P7_ROTATION_ID)"
 
 federation-p7-rotation-rollback: ## Restore the exact old B01 issuer/root state and prove its matrix.
 	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh rollback "$(P7_ROTATION_ID)"

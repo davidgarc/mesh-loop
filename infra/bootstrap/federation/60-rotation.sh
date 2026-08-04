@@ -19,11 +19,11 @@ P7_PRIVATE_PEM_PATTERN="-----BEGIN ([A-Z]+ )?${P7_PRIVATE_MARKER}-----"
 action="${1:-}"
 operation_id="${2:-}"
 case "${action}" in
-  shorten-demo-ttl | restore-demo-ttl | prepare | overlap | rotate-b01-a | rotate-b01-b | retire-old | rollback | \
+  shorten-demo-ttl | restore-demo-ttl | recover-demo-ttl | prepare | overlap | rotate-b01-a | rotate-b01-b | retire-old | rollback | \
     emergency-revoke | emergency-recover) ;;
   *)
     federation_die \
-      'usage: 60-rotation.sh shorten-demo-ttl|restore-demo-ttl|prepare|overlap|rotate-b01-a|rotate-b01-b|retire-old|rollback|emergency-revoke|emergency-recover ID'
+      'usage: 60-rotation.sh shorten-demo-ttl|restore-demo-ttl|recover-demo-ttl|prepare|overlap|rotate-b01-a|rotate-b01-b|retire-old|rollback|emergency-revoke|emergency-recover ID'
     ;;
 esac
 p7_require_id "${operation_id}" || federation_die 'invalid P7 operation ID'
@@ -444,6 +444,8 @@ restart_b01_workloads() {
   local cluster="$1"
   local context="kind-${cluster}"
   local deployment
+  local namespace
+  local nsdep
   for deployment in checkout checkout-client checkout-sibling-client; do
     kubectl --context "${context}" -n checkout rollout restart "deployment/${deployment}" >/dev/null
   done
@@ -459,6 +461,12 @@ restart_b01_workloads() {
     deployment/checkout-wrong-client --timeout=240s >/dev/null
   kubectl --context "${context}" -n istio-system rollout status \
     deployment/istio-eastwestgateway --timeout=240s >/dev/null
+  for nsdep in $(b01_proxy_deployments); do
+    namespace="${nsdep%/*}"
+    deployment="${nsdep#*/}"
+    wait_single_ready_proxy_pod "${cluster}" "${namespace}" \
+      "$(b01_proxy_selector "${namespace}" "${deployment}")"
+  done
 }
 
 assert_ttl_path() {
@@ -510,6 +518,23 @@ b01_proxy_selector() {
     istio-system/istio-eastwestgateway) printf '%s\n' istio=eastwestgateway ;;
     *) federation_die "unknown B01 proxy deployment $1/$2" ;;
   esac
+}
+
+wait_single_ready_proxy_pod() {
+  local cluster="$1"
+  local namespace="$2"
+  local selector="$3"
+  local pods
+  for _ in {1..120}; do
+    pods="$(kubectl --context "kind-${cluster}" -n "${namespace}" get pods -l "${selector}" -o json)"
+    if [[ "$(jq '.items | length' <<<"${pods}")" == 1 ]] && \
+      jq -e '.items[0].metadata.deletionTimestamp == null and any(.items[0].status.conditions[]?; .type == "Ready" and .status == "True")' \
+        >/dev/null <<<"${pods}"; then
+      return
+    fi
+    sleep 2
+  done
+  federation_die "${cluster}/${namespace}/${selector} did not converge to exactly one Ready proxy pod"
 }
 
 patch_proxy_secret_ttl() {
@@ -757,6 +782,63 @@ restore_demo_ttl() {
   federation_log 'P7 rehearsal TTL removed; all B01 workload and gateway leaves are long-lived and rooted in the final accepted CA'
 }
 
+recover_demo_ttl() {
+  local status_file="${ttl_dir}/status"
+  local annotations_file="${ttl_dir}/proxy-annotations.jsonl"
+  local cluster
+  local current
+  local nsdep
+  local namespace
+  local deployment
+  local original
+  local path
+  local runtime_base_revision
+  local runtime_revision
+  [[ -s "${annotations_file}" && -s "${ttl_dir}/runtime-base-revision" ]] || \
+    federation_die 'partial rehearsal-TTL recovery metadata is absent'
+  runtime_base_revision="$(<"${ttl_dir}/runtime-base-revision")"
+  [[ "${runtime_base_revision}" =~ ^[0-9a-f]{40}$ ]] || \
+    federation_die 'partial rehearsal-TTL runtime base revision is invalid'
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    kubectl --context "kind-${cluster}" -n istio-system set env deployment/istiod \
+      DEFAULT_WORKLOAD_CERT_TTL- MAX_WORKLOAD_CERT_TTL- >/dev/null
+    kubectl --context "kind-${cluster}" -n istio-system rollout status deployment/istiod \
+      --timeout=240s >/dev/null
+    path="clusters/${cluster}/40-p5-negative-callers.yaml"
+    p7_runtime_path_allowed ttl "${path}" || federation_die 'unsafe partial rehearsal-TTL recovery path'
+    federation_git -C "${worktree}" show "${runtime_base_revision}:${path}" >"${worktree}/${path}"
+  done
+  if federation_git -C "${worktree}" diff --quiet; then
+    runtime_revision="$(federation_gitops_current_revision)"
+  else
+    runtime_revision="$(commit_runtime ttl "p7 ${operation_id}: recover interrupted proxy certificate TTL")"
+  fi
+  printf '%s\n' "${runtime_revision}" >"${ttl_dir}/runtime-recovery-revision"
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    for nsdep in $(b01_proxy_deployments); do
+      namespace="${nsdep%/*}"
+      deployment="${nsdep#*/}"
+      original="$(jq -c --arg cluster "${cluster}" --arg namespace "${namespace}" \
+        --arg deployment "${deployment}" \
+        'select(.cluster == $cluster and .namespace == $namespace and .deployment == $deployment) | .annotation' \
+        "${annotations_file}")"
+      [[ -n "${original}" ]] || \
+        federation_die "missing recovery annotation for ${cluster}/${namespace}/${deployment}"
+      restore_proxy_annotation "${cluster}" "${namespace}" "${deployment}" "${original}"
+    done
+    restart_b01_workloads "${cluster}"
+    assert_cluster_proxy_ttl "${cluster}" ''
+    assert_cluster_leaf_root "${cluster}" "${old_b01_root}" \
+      "${pki_dir}/b01/${cluster}/ca-cert.pem"
+    current="$(cluster_leaf_max_not_after_epoch "${cluster}")"
+    ((current >= $(date +%s) + 20 * 60 * 60)) || \
+      federation_die "${cluster} recovery did not restore normal leaf lifetime"
+  done
+  printf '%s\n' recovered >"${status_file}"
+  chmod 0600 "${ttl_dir}/runtime-recovery-revision" "${status_file}"
+  federation_log "P7 interrupted rehearsal TTL ${operation_id} recovered to the exact old-root, normal-lifetime state"
+}
+
 assert_cluster_leaf_root() {
   local cluster="$1"
   local root="$2"
@@ -987,6 +1069,7 @@ emergency_recover() {
 case "${action}" in
   shorten-demo-ttl) shorten_demo_ttl ;;
   restore-demo-ttl) restore_demo_ttl ;;
+  recover-demo-ttl) recover_demo_ttl ;;
   prepare) prepare_rotation ;;
   overlap) apply_overlap ;;
   rotate-b01-a)

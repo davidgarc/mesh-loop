@@ -160,6 +160,10 @@ grep -Fq 'SECRET_TTL' "${rotation}" ||
   fail 'bounded Istio-agent certificate request TTL is absent'
 grep -Fq '40-p5-negative-callers.yaml' "${rotation}" ||
   fail 'Argo-owned caller TTL reconciliation is absent'
+grep -Fq 'recover_demo_ttl' "${rotation}" ||
+  fail 'interrupted rehearsal TTL has no exact recovery path'
+grep -Fq 'did not converge to exactly one Ready proxy pod' "${rotation}" ||
+  fail 'native sidecar overlap is not gated before expiry proof'
 grep -Fq 'max_epoch >= now + 20 * 60 * 60' "${rotation}" ||
   fail 'normal certificate lifetime restoration is not proved'
 grep -Fq 'deployment/istio-eastwestgateway' "${rotation}" ||
