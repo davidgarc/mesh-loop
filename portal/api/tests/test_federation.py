@@ -1,0 +1,409 @@
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from portal_api.federation_adapters import (
+    FederationAdapterError,
+    RepositoryChange,
+    RepositoryCommit,
+    RepositoryFile,
+    RepositorySnapshot,
+)
+from portal_api.federation_manifests import EXACT_ALLOW_MANIFEST, FederationManifestCatalog
+from portal_api.federation_schemas import (
+    ApplicationReconciliation,
+    EffectiveDomainEvidence,
+    EffectiveEvidencePayload,
+    EffectiveGrantEvidence,
+    EffectiveProbeEvidence,
+    EffectiveTrustEvidence,
+    FederationActionRequest,
+    OwnerApproval,
+)
+from portal_api.federation_service import (
+    FederationApprovalError,
+    FederationConflict,
+    FederationService,
+)
+from portal_api.federation_topology import GRANTS, TRUST_RELATIONSHIPS
+from portal_api.routers.federation import get_federation_service
+
+NOW = datetime(2026, 8, 3, 20, 0, tzinfo=UTC)
+REV_A = "a" * 40
+REV_B = "b" * 40
+
+
+class FakeRepository:
+    def __init__(self, files: dict[str, str | None], revision: str = REV_A) -> None:
+        self.files = files
+        self.revision = revision
+        self.commits: list[tuple[RepositoryChange, ...]] = []
+        self.fail = False
+
+    def read(self, paths: Sequence[str]) -> RepositorySnapshot:
+        if self.fail:
+            raise FederationAdapterError("runtime Git unavailable")
+        return RepositorySnapshot(
+            revision=self.revision,
+            observed_at=NOW,
+            files={
+                path: None
+                if self.files.get(path) is None
+                else RepositoryFile(path=path, content=self.files[path] or "")
+                for path in paths
+            },
+        )
+
+    def commit(
+        self,
+        changes: Sequence[RepositoryChange],
+        *,
+        message: str,
+        expected_revision: str,
+    ) -> RepositoryCommit:
+        if expected_revision != self.revision:
+            raise FederationAdapterError(
+                f"runtime Git advanced: expected {expected_revision}, found {self.revision}"
+            )
+        changed = any(self.files.get(item.path) != item.content for item in changes)
+        if changed:
+            for item in changes:
+                self.files[item.path] = item.content
+            self.revision = REV_B if self.revision == REV_A else "c" * 40
+            self.commits.append(tuple(changes))
+        return RepositoryCommit(changed, self.revision, tuple(item.path for item in changes))
+
+
+class FakeReconciliation:
+    def __init__(self, revision: str = REV_A, *, synced: bool = True) -> None:
+        self.revision = revision
+        self.synced = synced
+        self.fail = False
+
+    def read(self, applications: Mapping[str, str]) -> list[ApplicationReconciliation]:
+        if self.fail:
+            raise FederationAdapterError("Argo status unavailable")
+        return [
+            ApplicationReconciliation(
+                name=name,
+                cluster=cluster,
+                revision=self.revision,
+                sync_status="Synced" if self.synced else "OutOfSync",
+                health_status="Healthy",
+                matches_desired_revision=False,
+            )
+            for cluster, name in applications.items()
+        ]
+
+
+class FakeEvidence:
+    def __init__(self, payload: EffectiveEvidencePayload | None) -> None:
+        self.payload = payload
+        self.fail = False
+
+    def read(self) -> EffectiveEvidencePayload | None:
+        if self.fail:
+            raise FederationAdapterError("evidence ConfigMap unreadable")
+        return self.payload
+
+
+def _trust_manifest(subject: str, state: str) -> str:
+    certificate = (
+        "" if state == "unbound" else f"  caCertificates:\n    - trustDomains: [{subject}]\n"
+    )
+    return f"""apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: istio
+  namespace: istio-system
+  annotations:
+    mesh-loop.dev/test-state: {state}
+data:
+  mesh: |
+    trustDomain: local.mesh.local
+{certificate}"""
+
+
+@pytest.fixture
+def catalog(tmp_path: Path) -> FederationManifestCatalog:
+    for relationship in TRUST_RELATIONSHIPS:
+        subject = "b02.mesh.local" if relationship.subject_domain_id == "b02" else "b01.mesh.local"
+        for cluster in relationship.clusters:
+            directory = tmp_path / relationship.id / cluster
+            directory.mkdir(parents=True)
+            for state in ("bound", "unbound"):
+                (directory / f"{state}.yaml").write_text(
+                    _trust_manifest(subject, state), encoding="utf-8"
+                )
+    return FederationManifestCatalog(tmp_path)
+
+
+def _initial_files(catalog: FederationManifestCatalog) -> dict[str, str | None]:
+    files: dict[str, str | None] = {}
+    for relationship in TRUST_RELATIONSHIPS:
+        for cluster, path in zip(relationship.clusters, relationship.runtime_paths, strict=True):
+            files[path] = catalog.trust_manifest(relationship, cluster, bound=True)
+    for grant in GRANTS:
+        for path in grant.runtime_paths:
+            files[path] = None
+    return files
+
+
+def _evidence(revision: str, observed_at: datetime = NOW) -> EffectiveEvidencePayload:
+    return EffectiveEvidencePayload(
+        schema_version="mesh-loop.federation.evidence/v1",
+        evidence_revision="evidence-1",
+        desired_revision=revision,
+        observed_at=observed_at,
+        domains=[
+            EffectiveDomainEvidence(domain_id="b01", root_fingerprints=["B01-FP"]),
+            EffectiveDomainEvidence(domain_id="b02", root_fingerprints=["B02-FP"]),
+        ],
+        trust_relationships=[
+            EffectiveTrustEvidence(
+                id=item.id,
+                bound=True,
+                validator_root_fingerprints=[f"{item.validator_domain_id}-FP"],
+            )
+            for item in TRUST_RELATIONSHIPS
+        ],
+        grants=[EffectiveGrantEvidence(id=GRANTS[0].id, enforced=False, observed_principal=None)],
+        probes=[
+            EffectiveProbeEvidence(
+                id="G0-trust-only-deny",
+                desired_revision=revision,
+                evidence_revision="probe-evidence-1",
+                result="DENIED",
+                http_status=403,
+                observed_principal=GRANTS[0].principal,
+                source_cluster="b01-a",
+                destination_cluster="b02-a",
+                destination_marker="B02/b02-a/pricing",
+                failure_detail="RBAC access denied",
+            )
+        ],
+    )
+
+
+def _service(
+    catalog: FederationManifestCatalog,
+    *,
+    repository: FakeRepository | None = None,
+    reconciliation: FakeReconciliation | None = None,
+    evidence: FakeEvidence | None = None,
+) -> tuple[FederationService, FakeRepository, FakeReconciliation, FakeEvidence]:
+    repository = repository or FakeRepository(_initial_files(catalog))
+    reconciliation = reconciliation or FakeReconciliation()
+    evidence = evidence or FakeEvidence(_evidence(repository.revision))
+    return (
+        FederationService(
+            repository,
+            reconciliation,
+            evidence,
+            catalog,
+            evidence_max_age_seconds=300,
+            clock=lambda: NOW,
+        ),
+        repository,
+        reconciliation,
+        evidence,
+    )
+
+
+def _request(resource_id: str, owner: str, revision: str = REV_A) -> FederationActionRequest:
+    return FederationActionRequest(
+        resource_id=resource_id,
+        expected_revision=revision,
+        approval=OwnerApproval(owner=owner, approved_by="owner@example.test", reason="approved"),
+    )
+
+
+def test_state_separates_desired_reconciled_and_effective(
+    catalog: FederationManifestCatalog,
+) -> None:
+    reconciliation = FakeReconciliation(synced=False)
+    service, _, _, _ = _service(catalog, reconciliation=reconciliation)
+
+    state = service.state()
+
+    assert state.desired.revision == REV_A
+    assert state.reconciliation.reconciled is False
+    assert state.effective.current is True
+    assert state.effective.reason == "CURRENT"
+    assert state.workloads[0].spiffe_id == "spiffe://b01.mesh.local/ns/checkout/sa/checkout"
+    assert {cluster for domain in state.domains for cluster in domain.clusters} == {
+        "b01-a",
+        "b01-b",
+        "b02-a",
+        "b02-b",
+    }
+
+
+def test_synced_argo_never_manufactures_effective_state(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, _, _, _ = _service(catalog, evidence=FakeEvidence(_evidence("d" * 40)))
+
+    state = service.state()
+
+    assert state.reconciliation.reconciled is True
+    assert state.effective.current is False
+    assert state.effective.reason == "REVISION_MISMATCH"
+
+
+def test_stale_evidence_is_visible_but_not_current(catalog: FederationManifestCatalog) -> None:
+    old = NOW - timedelta(seconds=301)
+    service, _, _, _ = _service(catalog, evidence=FakeEvidence(_evidence(REV_A, old)))
+
+    state = service.state()
+
+    assert state.effective.available is True
+    assert state.effective.stale is True
+    assert state.effective.current is False
+    assert state.effective.reason == "STALE"
+
+
+def test_grant_and_revoke_commit_only_exact_b02_policy(catalog: FederationManifestCatalog) -> None:
+    service, repository, _, _ = _service(catalog)
+    grant = GRANTS[0]
+
+    granted = service.act("grant", _request(grant.id, grant.owner))
+
+    assert granted.desired.revision == REV_B
+    assert granted.desired.paths == list(grant.runtime_paths)
+    assert all(item.content == EXACT_ALLOW_MANIFEST for item in repository.commits[-1])
+    assert "- b01.mesh.local/ns/checkout/sa/checkout" in EXACT_ALLOW_MANIFEST
+    assert "spiffe://b01.mesh.local" not in EXACT_ALLOW_MANIFEST
+    assert granted.effective.current is False
+    assert granted.effective.reason == "REVISION_MISMATCH"
+
+    revoked = service.act("revoke", _request(grant.id, grant.owner, REV_B))
+
+    assert all(item.content is None for item in repository.commits[-1])
+    assert revoked.desired.paths == list(grant.runtime_paths)
+
+
+def test_trust_transition_uses_only_configured_manifests(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, repository, _, _ = _service(catalog)
+    relationship = TRUST_RELATIONSHIPS[0]
+
+    response = service.act("trust-remove", _request(relationship.id, relationship.owner))
+
+    assert response.desired.paths == list(relationship.runtime_paths)
+    for cluster, change in zip(relationship.clusters, repository.commits[-1], strict=True):
+        assert change.content == catalog.trust_manifest(relationship, cluster, bound=False)
+        assert "PRIVATE KEY" not in (change.content or "")
+
+    rebound = service.act("trust-bind", _request(relationship.id, relationship.owner, REV_B))
+    assert rebound.desired.changed is True
+    for cluster, change in zip(relationship.clusters, repository.commits[-1], strict=True):
+        assert change.content == catalog.trust_manifest(relationship, cluster, bound=True)
+
+
+def test_trust_removal_requires_grant_revocation(catalog: FederationManifestCatalog) -> None:
+    files = _initial_files(catalog)
+    for path in GRANTS[0].runtime_paths:
+        files[path] = EXACT_ALLOW_MANIFEST
+    service, repository, _, _ = _service(catalog, repository=FakeRepository(files))
+
+    with pytest.raises(FederationConflict, match="revoke every exact grant"):
+        service.act(
+            "trust-remove",
+            _request(TRUST_RELATIONSHIPS[0].id, TRUST_RELATIONSHIPS[0].owner),
+        )
+
+    assert repository.commits == []
+
+
+def test_grant_requires_both_configured_trust_relationships(
+    catalog: FederationManifestCatalog,
+) -> None:
+    files = _initial_files(catalog)
+    relationship = TRUST_RELATIONSHIPS[0]
+    for cluster, path in zip(relationship.clusters, relationship.runtime_paths, strict=True):
+        files[path] = catalog.trust_manifest(relationship, cluster, bound=False)
+    service, repository, _, _ = _service(catalog, repository=FakeRepository(files))
+
+    with pytest.raises(FederationConflict, match="both configured trust relationships"):
+        service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner))
+
+    assert repository.commits == []
+
+
+def test_destination_and_pki_ownership_are_not_interchangeable(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, _, _, _ = _service(catalog)
+
+    with pytest.raises(FederationApprovalError):
+        service.act("grant", _request(GRANTS[0].id, "PKI/Security"))
+    with pytest.raises(FederationApprovalError):
+        service.act("trust-remove", _request(TRUST_RELATIONSHIPS[0].id, "B02 Pricing Owner"))
+
+
+def test_optimistic_revision_conflict_prevents_commit(catalog: FederationManifestCatalog) -> None:
+    service, repository, _, _ = _service(catalog)
+
+    with pytest.raises(FederationConflict):
+        service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner, "f" * 40))
+
+    assert repository.commits == []
+
+
+def test_provider_failures_remain_explicit(catalog: FederationManifestCatalog) -> None:
+    repository = FakeRepository(_initial_files(catalog))
+    repository.fail = True
+    evidence = FakeEvidence(None)
+    evidence.fail = True
+    reconciliation = FakeReconciliation()
+    reconciliation.fail = True
+    service, _, _, _ = _service(
+        catalog,
+        repository=repository,
+        evidence=evidence,
+        reconciliation=reconciliation,
+    )
+
+    state = service.state()
+
+    assert state.desired.available is False
+    assert state.reconciliation.available is False
+    assert state.effective.available is False
+    assert state.effective.reason == "INVALID"
+
+
+def test_http_contract_uses_camel_case_and_guided_action(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, _, _, _ = _service(catalog)
+    from portal_api.main import app
+
+    app.dependency_overrides[get_federation_service] = lambda: service
+    try:
+        with TestClient(app) as client:
+            state = client.get("/federation/state")
+            action = client.post(
+                "/federation/actions/grant",
+                json={
+                    "resourceId": GRANTS[0].id,
+                    "expectedRevision": REV_A,
+                    "approval": {
+                        "owner": GRANTS[0].owner,
+                        "approvedBy": "owner@example.test",
+                        "reason": "approved",
+                    },
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert state.status_code == 200
+    assert state.json()["topologyRevision"] == "mesh-loop-federation-v1"
+    assert "effective" in state.json()
+    assert action.status_code == 200
+    assert action.json()["desired"]["paths"] == list(GRANTS[0].runtime_paths)
