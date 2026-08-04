@@ -16,6 +16,7 @@ done
 
 runtime_revision="${P7_RUNTIME_REVISION:-}"
 rotation_id="${P7_ROTATION_ID:-}"
+run_id="${P7_RUN_ID:-}"
 active_canaries=" ${P7_ACTIVE_CANARIES:-} "
 adjacent_revision='p7-1-29-6'
 adjacent_version='1.29.6'
@@ -27,6 +28,8 @@ new_root="$(federation_state_dir)/pki/rotations/b01/${rotation_id}/root-cert.pem
 
 [[ "${runtime_revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'P7_RUNTIME_REVISION is not an immutable Git SHA'
 [[ "${rotation_id}" =~ ^[a-z0-9][a-z0-9._-]{2,63}$ ]] || fail 'P7_ROTATION_ID is not a bounded immutable ID'
+[[ "${run_id}" =~ ^[0-9]{8}T[0-9]{6}Z-p7-upgrade-[a-z0-9][a-z0-9-]{1,31}$ ]] || \
+  fail 'P7_RUN_ID is not a bounded immutable upgrade run ID'
 [[ -x "${pinned_istioctl}" ]] || fail 'pinned upgrade istioctl distribution is absent'
 [[ "$(federation_gitops_current_revision)" == "${runtime_revision}" ]] || fail 'runtime Git drifted before upgrade matrix'
 [[ -f "${old_root}" && -f "${new_root}" ]] || fail 'rotation public-root evidence is absent'
@@ -38,6 +41,14 @@ done
 
 is_canary() {
   [[ "${active_canaries}" == *" $1 "* ]]
+}
+
+is_canary_peer() {
+  case "$1" in
+    b01-b) is_canary b01-a ;;
+    b02-b) is_canary b02-a ;;
+    *) return 1 ;;
+  esac
 }
 
 helm_app_version() {
@@ -107,11 +118,16 @@ canary_resource_inventory() {
 
 assert_canary_resources_absent() {
   local cluster="$1"
+  local allow_peer_mesh="${2:-false}"
   local kind
   local name
   local residue=()
   local scope
   while IFS='|' read -r scope kind name; do
+    if [[ "${allow_peer_mesh}" == true && "${scope}|${kind}|${name}" == \
+      "n|configmap|istio-${adjacent_revision}" ]]; then
+      continue
+    fi
     if [[ "${scope}" == n ]]; then
       [[ -z "$(kubectl --context "kind-${cluster}" -n istio-system get "${kind}" "${name}" --ignore-not-found -o name)" ]] || \
         residue+=("${kind}/${name}")
@@ -121,6 +137,33 @@ assert_canary_resources_absent() {
     fi
   done < <(canary_resource_inventory)
   [[ "${#residue[@]}" -eq 0 ]] || fail "${cluster} retained adjacent revision resources: ${residue[*]}"
+}
+
+assert_peer_mesh_config() {
+  local cluster="$1"
+  local context="kind-${cluster}"
+  local config
+  local baseline_mesh
+  local staged_mesh
+  local expected_trust_domain
+  config="$(kubectl --context "${context}" -n istio-system get \
+    "configmap/istio-${adjacent_revision}" -o json)"
+  [[ "$(jq -r '.metadata.labels["mesh-loop.dev/p7-upgrade-peer-mesh"] // ""' <<<"${config}")" == true ]] || \
+    fail "${cluster} revision peer MeshConfig lacks its exact ownership label"
+  [[ "$(jq -r '.metadata.annotations["mesh-loop.dev/p7-upgrade-run"] // ""' <<<"${config}")" == "${run_id}" ]] || \
+    fail "${cluster} revision peer MeshConfig is not owned by ${run_id}"
+  baseline_mesh="$(kubectl --context "${context}" -n istio-system get configmap istio \
+    -o jsonpath='{.data.mesh}' | yq eval -o=json '.' | jq -cS .)"
+  staged_mesh="$(jq -r '.data.mesh' <<<"${config}" | yq eval -o=json '.' | jq -cS .)"
+  [[ "${staged_mesh}" == "${baseline_mesh}" ]] || \
+    fail "${cluster} revision peer MeshConfig differs from its pinned baseline"
+  expected_trust_domain="$(federation_cluster_trust_domain "${cluster}")"
+  [[ "$(jq -r '.trustDomain // ""' <<<"${staged_mesh}")" == "${expected_trust_domain}" ]] || \
+    fail "${cluster} revision peer MeshConfig lost ${expected_trust_domain}"
+  [[ "$(jq -r 'has("trustDomainAliases")' <<<"${staged_mesh}")" == false ]] || \
+    fail "${cluster} revision peer MeshConfig contains prohibited trust-domain aliases"
+  printf '%s revision-peer-mesh=%s trust-domain=%s\n' \
+    "${cluster}" "${adjacent_revision}" "${expected_trust_domain}"
 }
 
 proxy_targets() {
@@ -228,8 +271,43 @@ assert_control_plane() {
     [[ -z "$(helm_app_version "${context}" "istiod-${adjacent_revision}")" ]] || fail "${cluster} retained the adjacent Istiod Helm release"
     [[ -z "$(kubectl --context "${context}" -n istio-system get deployment "istiod-${adjacent_revision}" --ignore-not-found -o name)" ]] || \
       fail "${cluster} retained the adjacent Istiod deployment"
-    assert_canary_resources_absent "${cluster}"
+    if is_canary_peer "${cluster}"; then
+      assert_canary_resources_absent "${cluster}" true
+      assert_peer_mesh_config "${cluster}"
+    else
+      assert_canary_resources_absent "${cluster}"
+    fi
   fi
+}
+
+assert_remote_endpoint_identity() {
+  local cluster="$1"
+  local peer
+  local namespace
+  local app
+  local host
+  local shard
+  local expected_service_account
+  local endpointz
+  peer="$(federation_cluster_peer "${cluster}")"
+  namespace="$(federation_cluster_app_namespace "${cluster}")"
+  app="$(federation_cluster_app_name "${cluster}")"
+  host="${app}-${peer}.${namespace}.svc.cluster.local"
+  shard="Kubernetes/${peer}"
+  expected_service_account="spiffe://$(federation_cluster_trust_domain "${cluster}")/ns/${namespace}/sa/${app}"
+  for _ in $(seq 1 60); do
+    if endpointz="$("${pinned_istioctl}" --context "kind-${cluster}" x internal-debug endpointz \
+      --revision "${adjacent_revision}" 2>/dev/null)" &&
+      jq -e --arg host "${host}" --arg shard "${shard}" --arg sa "${expected_service_account}" '
+        [.[$host][]?.Shards[$shard][]?.ServiceAccount] as $accounts |
+        ($accounts | length) > 0 and all($accounts[]; . == $sa)' <<<"${endpointz}" >/dev/null; then
+      printf '%s remote-endpoint=%s shard=%s service-account=%s\n' \
+        "${cluster}" "${host}" "${shard}" "${expected_service_account}"
+      return
+    fi
+    sleep 2
+  done
+  fail "${cluster} adjacent Istiod did not discover ${peer} with exact service account ${expected_service_account}"
 }
 
 assert_namespace_revision() {
@@ -289,6 +367,9 @@ assert_cluster_versions() {
       ;;
   esac
   assert_xds_association "${cluster}" "${expected_version}" "${expected_revision}"
+  if is_canary "${cluster}"; then
+    assert_remote_endpoint_identity "${cluster}"
+  fi
   printf '%s active-proxy-version=%s revision=%s\n' "${cluster}" "${expected_version}" "${expected_revision}"
 }
 

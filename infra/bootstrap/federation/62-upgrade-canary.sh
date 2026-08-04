@@ -283,8 +283,23 @@ assert_baseline_matches() {
 
 run_matrix() {
   local canaries="$1"
-  P7_RUNTIME_REVISION="${runtime_revision}" P7_ROTATION_ID="${rotation_id}" \
+  P7_RUN_ID="${run_id}" P7_RUNTIME_REVISION="${runtime_revision}" P7_ROTATION_ID="${rotation_id}" \
   P7_ACTIVE_CANARIES="${canaries}" tests/federation/p7-upgrade-matrix.sh
+}
+
+assert_remote_secret_annotations_safe() {
+  local destination
+  local remote
+  local secret
+  for pair in "${FEDERATION_IN_DOMAIN_REMOTE_PAIRS[@]}"; do
+    destination="${pair%%:*}"
+    remote="${pair##*:}"
+    secret="$(kubectl --context "kind-${destination}" -n istio-system get \
+      "secret/istio-remote-secret-${remote}" -o json)"
+    jq -e '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] == null' \
+      <<<"${secret}" >/dev/null || \
+      fail "${destination} remote discovery credential is copied into a metadata annotation"
+  done
 }
 
 render_effective_mesh_overlay() {
@@ -304,6 +319,52 @@ render_effective_mesh_overlay() {
   fi
   chmod 0600 "${mesh_file}" "${values_file}"
   printf '%s\n' "${values_file}"
+}
+
+stage_peer_mesh_config() {
+  local cluster="$1"
+  local peer
+  local context
+  local config_name="istio-${adjacent_revision}"
+  local baseline_mesh
+  local forbidden_pattern
+  peer="$(federation_cluster_peer "${cluster}")"
+  context="kind-${peer}"
+  [[ -z "$(kubectl --context "${context}" -n istio-system get configmap "${config_name}" \
+    --ignore-not-found -o name)" ]] || \
+    fail "${peer} already contains ${config_name}; refusing to overwrite unowned peer state"
+  baseline_mesh="$(kubectl --context "${context}" -n istio-system get configmap istio -o jsonpath='{.data.mesh}')"
+  forbidden_pattern='BEGIN ([A-Z]+ )?PRIVATE'" KEY|client-key-"'data:|client-certificate-'"data:|^[[:space:]]*to"'ken:'
+  if grep -Eq "${forbidden_pattern}" <<<"${baseline_mesh}"; then
+    fail "${peer} baseline MeshConfig contains private credential material"
+  fi
+  kubectl --context "${context}" -n istio-system get configmap istio -o json | \
+    jq --arg name "${config_name}" --arg run "${run_id}" '
+      {apiVersion:"v1",kind:"ConfigMap",
+       metadata:{name:$name,namespace:"istio-system",
+         labels:{"mesh-loop.dev/p7-upgrade-peer-mesh":"true"},
+         annotations:{"mesh-loop.dev/p7-upgrade-run":$run}},
+       data:{mesh:.data.mesh}}' | \
+    kubectl --context "${context}" -n istio-system create -f - >/dev/null
+  federation_log "P7 ${peer} staged exact ${config_name} for ${cluster} remote identity discovery"
+}
+
+remove_peer_mesh_config() {
+  local cluster="$1"
+  local peer
+  local context
+  local config_name="istio-${adjacent_revision}"
+  local config
+  peer="$(federation_cluster_peer "${cluster}")"
+  context="kind-${peer}"
+  config="$(kubectl --context "${context}" -n istio-system get configmap "${config_name}" \
+    --ignore-not-found -o json)"
+  [[ -n "${config}" ]] || return
+  [[ "$(jq -r '.metadata.labels["mesh-loop.dev/p7-upgrade-peer-mesh"] // ""' <<<"${config}")" == true && \
+    "$(jq -r '.metadata.annotations["mesh-loop.dev/p7-upgrade-run"] // ""' <<<"${config}")" == "${run_id}" ]] || \
+    fail "${peer}/${config_name} is not owned by upgrade run ${run_id}; refusing deletion"
+  kubectl --context "${context}" -n istio-system delete configmap "${config_name}" --wait=true >/dev/null
+  federation_log "P7 ${peer} removed staged ${config_name}"
 }
 
 canary_resource_inventory() {
@@ -375,6 +436,11 @@ install_canary() {
   cluster_values="${ROOT_DIR}/gitops/federation/platform/${cluster}/istiod-values.yaml"
   mesh_values="$(render_effective_mesh_overlay "${cluster}")"
 
+  # A revisioned Istiod reads the same revision-named MeshConfig from every
+  # remote cluster. Stage only that ConfigMap on the pinned peer so endpoint
+  # service accounts retain the exact business-domain trust domain.
+  stage_peer_mesh_config "${cluster}"
+
   helm upgrade --install "istiod-${adjacent_revision}" \
     "${adjacent_home}/manifests/charts/istio-control/istio-discovery" \
     --kube-context "${context}" --namespace istio-system \
@@ -426,6 +492,7 @@ restore_cluster() {
   local namespace
   network="$(federation_cluster_mesh_network "${cluster}")"
   if ! cluster_has_canary_state "${cluster}"; then
+    remove_peer_mesh_config "${cluster}"
     federation_log "P7 ${cluster} already has no adjacent canary state"
     return
   fi
@@ -441,13 +508,15 @@ restore_cluster() {
       istio-injection=enabled istio.io/rev- --overwrite >/dev/null
   done
   restart_workloads "${cluster}"
-  if [[ "$(helm list --all --kube-context "${context}" --namespace istio-system \
+  if [[ "$(helm list --kube-context "${context}" --namespace istio-system \
     --filter "^istiod-${adjacent_revision}$" -o json | jq 'length')" -eq 1 ]]; then
     helm uninstall "istiod-${adjacent_revision}" --kube-context "${context}" \
       --namespace istio-system --wait --timeout 5m >/dev/null || \
       fail "${cluster} adjacent Istiod Helm uninstall failed"
   fi
+  remove_peer_mesh_config "${cluster}"
   assert_canary_resources_absent "${cluster}"
+  assert_canary_resources_absent "$(federation_cluster_peer "${cluster}")"
   assert_service_stable "${cluster}"
   federation_log "P7 ${cluster} restored to pinned Istio ${pinned_version}"
 }
@@ -492,6 +561,7 @@ trap rollback_on_error EXIT
 preflight() {
   infra/bootstrap/federation/61-upgrade.sh validate
   assert_core_invariants
+  assert_remote_secret_annotations_safe
   verify_artifact
   run_prechecks
   if [[ -s "${baseline_file}" ]]; then

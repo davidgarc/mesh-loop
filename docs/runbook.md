@@ -276,8 +276,19 @@ matrix, then does the same on `b02-a`. It restores `b01-a` and proves the
 remaining `b02-a` canary before restoring `b02-a`. Completion requires every
 control plane, gateway, and workload proxy at `1.30.3`, default injection
 selectors restored, the two gateway Services stable at their captured UID,
-ClusterIP, and load-balancer IP, all 17 adjacent-revision resource names absent,
-and the final security matrix passing.
+ClusterIP, and load-balancer IP, all adjacent-revision resources absent, and the
+final security matrix passing. While a domain canary is active, the runner
+stages only an exact, run-owned `istio-p7-1-29-6` MeshConfig on its pinned peer.
+This lets revisioned remote discovery retain the peer's business trust domain;
+the matrix verifies the exact remote SPIFFE service account through Istiod's
+structured endpoint state before testing routes. Restoration removes this
+temporary ConfigMap and refuses to delete any object not owned by the run.
+
+Remote discovery Secrets must not carry
+`kubectl.kubernetes.io/last-applied-configuration`: that client-side apply
+annotation copies credential data into metadata. Federation bootstrap uses
+server-side apply, removes the legacy annotation explicitly, and the live gates
+fail closed if it is present.
 
 Any failure after the first mutation triggers restoration of both canary
 clusters and a final matrix. If the state file says `recovery-required`, preserve

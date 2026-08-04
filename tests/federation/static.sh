@@ -31,6 +31,10 @@ fail() {
 [[ "${FEDERATION_GATEWAY_API_VERSION}" == 'v1.5.1' ]] || fail 'Gateway API target pin drifted'
 [[ "${FEDERATION_IN_DOMAIN_REMOTE_PAIRS[*]}" == 'b01-a:b01-b b01-b:b01-a b02-a:b02-b b02-b:b02-a' ]] || \
   fail 'remote-secret graph is not the exact two in-domain pairs'
+grep -Fq 'apply --server-side' infra/bootstrap/federation/40-in-domain-remote-secrets.sh || \
+  fail 'remote-secret installation can persist credentials in client-side apply metadata'
+grep -Fq 'kubectl.kubernetes.io/last-applied-configuration-' infra/bootstrap/federation/40-in-domain-remote-secrets.sh || \
+  fail 'remote-secret installation does not remove credential-bearing apply metadata'
 [[ "${FEDERATION_P3_EDGE_OWNERS[*]}" == "${expected_p3_edge_owners[*]}" ]] || fail 'P3 edge-owner list drifted'
 [[ "${FEDERATION_B01_MESH_ID}" == 'b01-mesh' && "${FEDERATION_B02_MESH_ID}" == 'b02-mesh' ]] || fail 'mesh IDs drifted'
 [[ "${FEDERATION_B01_TRUST_DOMAIN}" == 'b01.mesh.local' && "${FEDERATION_B02_TRUST_DOMAIN}" == 'b02.mesh.local' ]] || \

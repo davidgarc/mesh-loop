@@ -28,6 +28,8 @@ for literal in \
   'Source-only recovery: restart full nodes b01-a then b01-b' \
   'Canary b01-a only' \
   'Canary b02-a only' \
+  'stage an exact, run-owned' \
+  'endpointz reports the b01.mesh.local peer service account' \
   'Forward b01-a to pinned 1.30.3' \
   'Forward b02-a to pinned 1.30.3' \
   'existing gateway Helm release is switched in' \
@@ -55,6 +57,10 @@ for required in \
   'expected_pinned_sha' \
   'chart metadata does not match' \
   'assert_service_stable' \
+  'stage_peer_mesh_config' \
+  'remove_peer_mesh_config' \
+  'mesh-loop.dev/p7-upgrade-peer-mesh' \
+  'assert_remote_secret_annotations_safe' \
   'assert_canary_resources_absent' \
   'adjacent Istiod Helm uninstall failed' \
   'install_canary b01-a' \
@@ -68,6 +74,8 @@ for required in \
   'recovered-after-failure' \
   'P7_ACTIVE_CANARIES' \
   'assert_xds_association' \
+  'assert_remote_endpoint_identity' \
+  'x internal-debug endpointz' \
   'proxy-status' \
   'default-deny=effective' \
   'probe-bound B02 destination-sidecar route evidence' \
@@ -82,9 +90,13 @@ set -e
 [[ "${approval_status}" == 65 ]] || fail 'live rehearsal without approval was not refused with status 65'
 grep -Fq 'explicit approval token is absent' <<<"${approval_refusal}" || fail 'approval refusal is not explicit'
 
-if rg -n '^[[:space:]]*(docker|kind)([[:space:]]|$)|kubectl[^\n]*(apply|delete|patch|set env)|git[[:space:]]+(commit|push)|helm[[:space:]]+install[[:space:]]+istio-base' "${runner}"; then
+if rg -n '^[[:space:]]*(docker|kind)([[:space:]]|$)|kubectl[^\n]*(apply|patch|set env)|git[[:space:]]+(commit|push)|helm[[:space:]]+install[[:space:]]+istio-base' "${runner}"; then
   fail 'live runner contains an out-of-scope topology, desired-state, or base-CRD mutation'
 fi
+[[ "$(rg -c 'kubectl[^\n]*delete' "${runner}")" == 1 ]] || \
+  fail 'live runner must contain exactly one bounded kubectl deletion for staged peer MeshConfig cleanup'
+grep -Fq 'delete configmap "${config_name}" --wait=true' "${runner}" || \
+  fail 'live runner deletion is not limited to the exact staged peer MeshConfig'
 if rg -n 'cacerts|root-key\.pem|ca-key\.pem|trustDomainAliases|pricing-allow-exact-b01-checkout.*(apply|delete)' "${runner}"; then
   fail 'live runner can mutate issuer material, trust aliases, or workload authorization'
 fi

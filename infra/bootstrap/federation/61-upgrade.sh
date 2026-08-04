@@ -105,8 +105,10 @@ validate_source() {
   require_literal "${p2_gate}" 'PASS P2 in-domain multicluster' 'in-domain recovery matrix gate is absent'
   require_literal "${live_runner}" "approval_contract='I-approve-live-p7-mixed-version-canary-20260804'" 'live canary lacks an explicit approval contract'
   require_literal "${live_runner}" 'render_effective_mesh_overlay' 'live canary does not preserve effective MeshConfig'
+  require_literal "${live_runner}" 'stage_peer_mesh_config' 'live canary does not stage revision-scoped peer MeshConfig'
   require_literal "${live_runner}" 'assert_service_stable' 'live canary does not preserve gateway Service identity'
   require_literal "${live_runner}" 'rollback_on_error' 'live canary lacks bounded automatic restoration'
+  require_literal "${live_matrix}" 'assert_remote_endpoint_identity' 'live canary does not prove remote endpoint identity before routes'
   require_literal "${live_matrix}" 'PASS P7 upgrade matrix' 'live version/security matrix is absent'
 
   for tuple in \
@@ -163,9 +165,13 @@ Serial sequence
   20. Canary b01-a only: install revision p7-1-29-6, move its gateway and exact
       workloads to revisioned 1.29.6, and leave b01-b pinned at 1.30.3. The
       revisioned Istiod receives the accepted effective MeshConfig, including
-      its bound foreign root. The existing gateway Helm release is switched in
-      place; its Service UID, ClusterIP, and LoadBalancer IP may not change.
-      Inspect and run the full matrix. Stop on any failure.
+      its bound foreign root. Because revisioned remote discovery reads the
+      same revision-named MeshConfig on its peer, stage an exact, run-owned
+      p7-1-29-6 MeshConfig copy on b01-b without moving its control/data plane.
+      Prove endpointz reports the b01.mesh.local peer service account before
+      routes. The existing gateway Helm release is switched in place; its
+      Service UID, ClusterIP, and LoadBalancer IP may not change. Inspect and
+      run the full matrix. Stop on any failure.
   30. Canary b02-a only: repeat serially; leave b02-b pinned at 1.30.3.
       This is exactly one mixed-version canary per domain. Inspect and matrix.
   40. Forward b01-a to pinned 1.30.3: move gateway/workloads to the baseline,
@@ -178,6 +184,9 @@ Required evidence after every serial step
   - PROXY_CONFIG_XDS_AGENT=true in effective workload proxy metadata.
   - MeshConfig.caCertificates has the exact foreign root bound only to the
     explicit foreign trust domain; trustDomainAliases is absent.
+  - A pinned peer carries only the exact run-owned revision MeshConfig while
+    its domain canary is active; endpointz binds its remote endpoint to the
+    exact business-domain SPIFFE service account.
   - SDS has exactly the accepted local and foreign roots.
   - B01 outbound clusters retain workload/ROOTCA SDS, exact SNI, exact B02 SAN,
     and only the declared B02 gateway endpoint.
@@ -210,7 +219,8 @@ Idempotency and completion
   A repeated plan/validation is read-only. Operational reconciliation must skip
   an already exact target, reject unknown revisions, and always re-run effective
   inspections. Completion requires every data plane at 1.30.3, no p7-1-29-6
-  control plane/webhook, unchanged roots/bundles/policies, and a passing matrix.
+  control plane/webhook or staged peer MeshConfig, unchanged
+  roots/bundles/policies, and a passing matrix.
 PLAN
 }
 

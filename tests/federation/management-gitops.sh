@@ -50,6 +50,10 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
     jq -r '[.items[].metadata.name] | sort | join(" ")')"
   [[ "${names}" == "istio-remote-secret-$(federation_cluster_peer "${cluster}")" ]] || \
     fail "${cluster} same-domain discovery credential inventory drifted"
+  kubectl --context "${context}" -n istio-system get \
+    "secret/istio-remote-secret-$(federation_cluster_peer "${cluster}")" -o json | \
+    jq -e '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] == null' >/dev/null || \
+    fail "${cluster} discovery credential is copied into a metadata annotation"
 done
 
 for cluster in b01-a b01-b; do

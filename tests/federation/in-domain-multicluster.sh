@@ -183,6 +183,9 @@ for cluster in "${FEDERATION_WORKLOAD_CLUSTERS[@]}"; do
   peer="$(federation_cluster_peer "${cluster}")"
   remote_names="$(kubectl --context "${context}" -n istio-system get secrets -l 'istio/multiCluster=true' -o json | jq -r '[.items[].metadata.name] | sort | join(" ")')"
   [[ "${remote_names}" == "istio-remote-secret-${peer}" ]] || fail "${cluster} remote-secret inventory is not exactly ${peer}"
+  kubectl --context "${context}" -n istio-system get "secret/istio-remote-secret-${peer}" -o json | \
+    jq -e '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] == null' >/dev/null || \
+    fail "${cluster} remote discovery credential is copied into a metadata annotation"
   p3_objects="$(kubectl --context "${context}" get serviceentry,authorizationpolicy -A -o json | jq '.items | length')"
   [[ "${p3_objects}" == '0' ]] || fail "${cluster} contains a P3 trust import or authorization object"
   ha_policy="$(kubectl --context "${context}" -n "${namespace}" get destinationrule,virtualservice -o json)"

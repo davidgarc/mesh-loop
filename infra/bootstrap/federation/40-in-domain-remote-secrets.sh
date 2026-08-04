@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 # shellcheck source=common.sh
 source "${ROOT_DIR}/infra/bootstrap/federation/common.sh"
 
-for command_name in docker kind kubectl; do
+for command_name in docker jq kind kubectl; do
   federation_require_cmd "${command_name}"
 done
 istioctl="$(federation_istioctl)"
@@ -39,7 +39,14 @@ install_remote_secret() {
     --name "${remote}" \
     --server "https://${remote_ip}:6443" \
     --tls-server-name "${remote}-control-plane" | \
-    kubectl --context "$(federation_kind_context "${destination}")" apply -f - >/dev/null
+    kubectl --context "$(federation_kind_context "${destination}")" apply --server-side \
+      --field-manager=mesh-loop-remote-secret --force-conflicts -f - >/dev/null
+  kubectl --context "$(federation_kind_context "${destination}")" -n istio-system annotate \
+    "secret/istio-remote-secret-${remote}" kubectl.kubernetes.io/last-applied-configuration- >/dev/null 2>&1 || true
+  kubectl --context "$(federation_kind_context "${destination}")" -n istio-system get \
+    "secret/istio-remote-secret-${remote}" -o json | \
+    jq -e '.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] == null' >/dev/null || \
+    federation_die "${destination}->${remote} credential remains copied into a metadata annotation"
 }
 
 federation_connect_in_domain_networks
