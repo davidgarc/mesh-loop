@@ -133,7 +133,10 @@ class GiteaFederationRepository:
             self._url(f"/git/commits/{head}"), headers=self._headers, timeout=10.0
         )
         self._raise(commit_response)
-        base_tree = commit_response.json()["tree"]["sha"]
+        commit_payload = commit_response.json()
+        base_tree = commit_payload.get("commit", {}).get("tree", {}).get("sha")
+        if not base_tree:
+            raise FederationAdapterError("Gitea commit response lacks a base tree SHA")
         entries = []
         for change in changed:
             entry: dict[str, str | None] = {
