@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+nuke="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
+lifecycle="${ROOT_DIR}/tests/federation/p7-clean-room.sh"
+
+fail() {
+  printf 'FAIL P7 clean-room static: %s\n' "$*" >&2
+  exit 1
+}
+
+bash -n "${nuke}"
+bash -n "${lifecycle}"
+
+nuke_plan="$(bash "${nuke}" --plan)"
+for required in \
+  'mgmt b01-a b01-b b02-a b02-b' \
+  'mesh-loop-federation-edge-b02-a mesh-loop-federation-edge-b02-b' \
+  '.demo/federation' \
+  'docs/evidence/federation' \
+  'Ambient baseline clusters mgmt/east/west'; do
+  grep -Fq "${required}" <<<"${nuke_plan}" || fail "nuke plan omits ${required}"
+done
+
+for required in \
+  'refusing ambiguous state path' \
+  'refusing to traverse symlinked .demo parent' \
+  'refusing to remove tracked content below .demo/federation' \
+  'refusing ambiguous cluster' \
+  'refusing ambiguous network' \
+  'snapshot_non_target_clusters' \
+  'snapshot_non_target_networks' \
+  'non-target Kind inventory changed' \
+  'non-target Docker-network inventory changed' \
+  'HEAD:docs/evidence/federation' \
+  'infra/bootstrap/federation/down.sh' \
+  'rm -rf -- "${state_dir}"'; do
+  grep -Fq "${required}" "${nuke}" || fail "nuke source omits guard ${required}"
+done
+
+if grep -Eq 'infra/bootstrap/(down|nuke)\.sh|make (down|nuke)' "${nuke}"; then
+  fail 'target nuke invokes an ambient baseline lifecycle command'
+fi
+
+lifecycle_plan="$(bash "${lifecycle}" --plan)"
+for required in \
+  "baseline-sha 2228362abe9a8c14995b299fffe6e5f58bae6c56" \
+  'make acceptance-phase00' \
+  'MESH_LOOP_SKIP_HOSTS=1 make demo' \
+  'infra/bootstrap/federation/10-kind.sh' \
+  'make federation-acceptance-p1' \
+  'make federation-pki' \
+  'make federation-gitops' \
+  'make federation-in-domain' \
+  'make federation-acceptance-p2' \
+  'make federation-acceptance-p3' \
+  'rollback; re-accept P2' \
+  'make federation-acceptance-p4' \
+  'rollback; re-accept P3' \
+  'make federation-management-gitops' \
+  'P5_EXPECTATION=fixtures' \
+  'P5_EXPECTATION=grant' \
+  'P5_EXPECTATION=revoked' \
+  'make federation-acceptance-p6' \
+  'baseline-rollback'; do
+  grep -Fq "${required}" <<<"${lifecycle_plan}" || fail "lifecycle plan omits ${required}"
+done
+
+[[ "$(grep -Fc 'nuke.sh --confirm-exact-federation-target' <<<"${lifecycle_plan}")" == '2' ]] || \
+  fail 'lifecycle plan must nuke exact target state before and after reproduction'
+grep -Fq 'old local runtime Git worktree survived the initial exact nuke' "${lifecycle}" || \
+  fail 'lifecycle does not prove old runtime Git worktree removal'
+grep -Fq 'management bootstrap did not create a fresh local runtime Git worktree' "${lifecycle}" || \
+  fail 'lifecycle does not prove clean-room runtime Git bootstrap'
+grep -Fq 'P7_LIFECYCLE_HOOK must be an absolute path' "${lifecycle}" || \
+  fail 'lifecycle hook path is not guarded'
+if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' "${lifecycle}"; then
+  fail 'lifecycle must not evaluate hook-provided shell text'
+fi
+
+printf 'PASS P7 clean-room static: exact target nuke boundary, P0-P6 reproduction, runtime Git clean bootstrap, hook contract, and baseline rollback are source-validated\n'
