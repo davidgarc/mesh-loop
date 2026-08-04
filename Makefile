@@ -15,7 +15,8 @@ LOG_DIR := .logs
 	federation-management-gitops federation-acceptance-management-gitops \
 	federation-p5-g0 federation-p5-g1 federation-p5-g2 federation-p5-g3 federation-p5-g4 \
 	federation-p5-rollback federation-acceptance-p3 federation-acceptance-p4 \
-	federation-acceptance-p5 federation-down federation-nuke
+	federation-acceptance-p5 federation-portal federation-acceptance-p6 \
+	federation-down federation-nuke
 
 define not_implemented
 	@printf '%s\n' "mesh-loop: target '$@' is not implemented yet (current implementation is Phase 11)."
@@ -168,6 +169,13 @@ federation-acceptance-p5: ## Read-only P5 proof after Git/Argo reconciliation; r
 	@tests/federation/p5-static.sh
 	@tests/federation/management-gitops.sh
 	@tests/federation/exact-authorization.sh
+
+federation-portal: ## Build and install the target-only P6 portal on control-only mgmt.
+	@infra/bootstrap/federation/58-portal.sh
+
+federation-acceptance-p6: ## Drive and prove the revision-bound portal sequence; leave the grant revoked.
+	@tests/federation/p6-static.sh
+	@tests/federation/portal-guided.sh
 
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)

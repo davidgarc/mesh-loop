@@ -1,0 +1,300 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: portal
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/role: management
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: federation-portal-api
+  namespace: portal
+  labels:
+    mesh-loop.dev/profile: federation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: federation-portal-argocd-reader
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    resourceNames:
+      - federation-b01-a
+      - federation-b01-b
+      - federation-b02-a
+      - federation-b02-b
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: federation-portal-argocd-reader
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+subjects:
+  - kind: ServiceAccount
+    name: federation-portal-api
+    namespace: portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: federation-portal-argocd-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: federation-portal-evidence-reader
+  namespace: portal
+  labels:
+    mesh-loop.dev/profile: federation
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["federation-effective-evidence"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: federation-portal-evidence-reader
+  namespace: portal
+  labels:
+    mesh-loop.dev/profile: federation
+subjects:
+  - kind: ServiceAccount
+    name: federation-portal-api
+    namespace: portal
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: federation-portal-evidence-reader
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: federation-portal-api
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: federation-portal-api
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/role: management
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: federation-portal-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: federation-portal-api
+        mesh-loop.dev/profile: federation
+        mesh-loop.dev/role: management
+    spec:
+      serviceAccountName: federation-portal-api
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: portal-api
+          image: mesh-loop/federation-portal-api:0.2.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GITEA_BASE_URL
+              value: http://federation-gitea.mesh-git.svc.cluster.local
+            - name: GITEA_OWNER
+              value: mesh
+            - name: GITEA_REPO
+              value: federation
+            - name: GITEA_BRANCH
+              value: main
+            - name: GITEA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: federation-portal-gitea-token
+                  key: GITEA_TOKEN
+            - name: FEDERATION_EVIDENCE_NAMESPACE
+              value: portal
+            - name: FEDERATION_EVIDENCE_CONFIGMAP
+              value: federation-effective-evidence
+            - name: FEDERATION_EVIDENCE_KEY
+              value: evidence.json
+            - name: FEDERATION_TRUST_MANIFEST_DIR
+              value: /trust-manifests
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: trust-manifests
+              mountPath: /trust-manifests
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: trust-manifests
+          configMap:
+            name: federation-portal-trust-manifests
+            items:
+              - key: b01-trusts-b02--b01-a--bound.yaml
+                path: b01-trusts-b02/b01-a/bound.yaml
+              - key: b01-trusts-b02--b01-a--unbound.yaml
+                path: b01-trusts-b02/b01-a/unbound.yaml
+              - key: b01-trusts-b02--b01-b--bound.yaml
+                path: b01-trusts-b02/b01-b/bound.yaml
+              - key: b01-trusts-b02--b01-b--unbound.yaml
+                path: b01-trusts-b02/b01-b/unbound.yaml
+              - key: b02-trusts-b01--b02-a--bound.yaml
+                path: b02-trusts-b01/b02-a/bound.yaml
+              - key: b02-trusts-b01--b02-a--unbound.yaml
+                path: b02-trusts-b01/b02-a/unbound.yaml
+              - key: b02-trusts-b01--b02-b--bound.yaml
+                path: b02-trusts-b01/b02-b/bound.yaml
+              - key: b02-trusts-b01--b02-b--unbound.yaml
+                path: b02-trusts-b01/b02-b/unbound.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal-api
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: federation-portal-api
+    mesh-loop.dev/profile: federation
+spec:
+  selector:
+    app.kubernetes.io/name: federation-portal-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: federation-portal-web
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: federation-portal-web
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/role: management
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: federation-portal-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: federation-portal-web
+        mesh-loop.dev/profile: federation
+        mesh-loop.dev/role: management
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: portal-web
+          image: mesh-loop/federation-portal-web:0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            - name: nginx-tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: nginx-tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: federation-portal-web
+  namespace: portal
+  labels:
+    app.kubernetes.io/name: federation-portal-web
+    mesh-loop.dev/profile: federation
+spec:
+  selector:
+    app.kubernetes.io/name: federation-portal-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
