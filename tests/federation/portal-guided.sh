@@ -12,10 +12,12 @@ fail() {
   exit 1
 }
 
-for command_name in curl jq kubectl openssl; do
+for command_name in base64 curl jq kubectl openssl rg; do
   federation_require_cmd "${command_name}"
 done
 federation_ensure_docker_running
+istioctl="$(federation_istioctl)"
+[[ -x "${istioctl}" ]] || fail 'pinned istioctl is absent'
 kubectl --context kind-mgmt -n portal rollout status deployment/federation-portal-api \
   --timeout=120s >/dev/null || fail 'target portal API is not ready'
 
@@ -72,15 +74,86 @@ wait_reconciled() {
   federation_gitops_wait_revision "${revision}" || fail "Argo did not reconcile all four Applications to ${revision}"
 }
 
+proxy_root_count() {
+  local cluster="$1"
+  local proxy="$2"
+  "${istioctl}" --context "kind-${cluster}" proxy-config secret "${proxy}" -o json 2>/dev/null | \
+    jq -r '.dynamicActiveSecrets[]? | select(.name == "ROOTCA") | .secret.validationContext.trustedCa.inlineBytes' | \
+    base64 --decode 2>/dev/null | rg -c -- '-----BEGIN CERTIFICATE-----'
+}
+
+wait_root_convergence() {
+  local expected="$1"
+  local converged
+  local cluster
+  local pod
+  for _ in $(seq 1 120); do
+    converged='true'
+    for cluster in b01-a b01-b; do
+      pod="$(kubectl --context "kind-${cluster}" -n checkout get pod -l app=checkout-client -o jsonpath='{.items[0].metadata.name}')"
+      [[ "$(proxy_root_count "${cluster}" "${pod}.checkout")" == "${expected}" ]] || converged='false'
+    done
+    for cluster in b02-a b02-b; do
+      pod="$(kubectl --context "kind-${cluster}" -n pricing get pod -l app=pricing -o jsonpath='{.items[0].metadata.name}')"
+      [[ "$(proxy_root_count "${cluster}" "${pod}.pricing")" == "${expected}" ]] || converged='false'
+    done
+    [[ "${converged}" == 'true' ]] && return 0
+    sleep 1
+  done
+  fail "active workload proxies did not converge to ${expected} public root(s)"
+}
+
+wait_grant_convergence() {
+  local expected="$1"
+  local converged
+  local cluster
+  local listener
+  local policy
+  local pricing
+  local principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout'
+  for _ in $(seq 1 120); do
+    converged='true'
+    for cluster in b02-a b02-b; do
+      pricing="$(kubectl --context "kind-${cluster}" -n pricing get pod -l app=pricing -o jsonpath='{.items[0].metadata.name}')"
+      listener="$("${istioctl}" --context "kind-${cluster}" proxy-config listener "${pricing}.pricing" --port 15006 -o json 2>/dev/null || true)"
+      policy="$(kubectl --context "kind-${cluster}" -n pricing get authorizationpolicy pricing-allow-exact-b01-checkout -o json 2>/dev/null || true)"
+      if [[ "${expected}" == 'grant' ]]; then
+        [[ -n "${policy}" && "${listener}" == *"${principal}"* ]] || converged='false'
+      else
+        [[ -z "${policy}" && -n "${listener}" && "${listener}" != *"${principal}"* ]] || converged='false'
+      fi
+    done
+    [[ "${converged}" == 'true' ]] && return 0
+    sleep 2
+  done
+  fail "B02 grant state did not converge to ${expected}"
+}
+
 restart_b01_callers() {
+  local canonical
+  local cluster
+  local sibling
+  local wrong
   for cluster in b01-a b01-b; do
     context="kind-${cluster}"
+    canonical="$(kubectl --context "${context}" -n checkout get pod -l app=checkout-client -o jsonpath='{.items[*].metadata.name}')"
+    sibling="$(kubectl --context "${context}" -n checkout get pod -l app=checkout-sibling-client -o jsonpath='{.items[*].metadata.name}')"
+    wrong="$(kubectl --context "${context}" -n checkout-wrong get pod -l app=checkout-wrong-client -o jsonpath='{.items[*].metadata.name}')"
     kubectl --context "${context}" -n checkout rollout restart deployment/checkout-client >/dev/null
     kubectl --context "${context}" -n checkout rollout restart deployment/checkout-sibling-client >/dev/null
     kubectl --context "${context}" -n checkout-wrong rollout restart deployment/checkout-wrong-client >/dev/null
     kubectl --context "${context}" -n checkout rollout status deployment/checkout-client --timeout=240s >/dev/null
     kubectl --context "${context}" -n checkout rollout status deployment/checkout-sibling-client --timeout=240s >/dev/null
     kubectl --context "${context}" -n checkout-wrong rollout status deployment/checkout-wrong-client --timeout=240s >/dev/null
+    for pod in ${canonical}; do
+      kubectl --context "${context}" -n checkout wait --for=delete "pod/${pod}" --timeout=120s >/dev/null
+    done
+    for pod in ${sibling}; do
+      kubectl --context "${context}" -n checkout wait --for=delete "pod/${pod}" --timeout=120s >/dev/null
+    done
+    for pod in ${wrong}; do
+      kubectl --context "${context}" -n checkout-wrong wait --for=delete "pod/${pod}" --timeout=120s >/dev/null
+    done
   done
 }
 
@@ -178,6 +251,15 @@ publish_evidence() {
 state="$(api_get)" || fail 'portal federation state is unavailable'
 revision="$(jq -r '.desired.revision' <<<"${state}")"
 [[ "${revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'portal did not expose current runtime Git revision'
+grant_state="$(jq -r '.grants[] | select(.id == "b01-checkout-to-b02-pricing") | .desiredPresent' <<<"${state}")"
+[[ "${grant_state}" != 'null' && -n "${grant_state}" ]] || fail 'portal reported a drifted initial grant state'
+if [[ "${grant_state}" == 'true' ]]; then
+  api_action revoke b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 recovery from interrupted temporary grant'
+  revision="${action_revision}"
+  wait_reconciled "${revision}"
+  wait_grant_convergence revoked
+  restart_b01_callers
+fi
 
 # PKI/Security removes each directional public-root binding. Each action is an
 # atomic, topology-locked Git commit; no workload resource is directly applied.
@@ -186,6 +268,7 @@ revision="${action_revision}"
 api_action trust-remove b02-trusts-b01 "${revision}" 'PKI/Security' 'P6 guided local-root failure proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
+wait_root_convergence 1
 restart_b01_callers
 "${ROOT_DIR}/tests/federation/p6-trustless.sh"
 append_matrix trustless "${revision}" FAILED 503 '' 'CERTIFICATE_VERIFY_FAILED; B02 app unchanged'
@@ -197,6 +280,7 @@ revision="${action_revision}"
 api_action trust-bind b02-trusts-b01 "${revision}" 'PKI/Security' 'P6 guided bound public-root proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
+wait_root_convergence 2
 restart_b01_callers
 P5_EXPECTATION=revoked "${ROOT_DIR}/tests/federation/exact-authorization.sh"
 principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout'
@@ -215,6 +299,8 @@ bad_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
 api_action grant b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 exact B01 checkout access proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
+wait_grant_convergence grant
+restart_b01_callers
 P5_EXPECTATION=grant "${ROOT_DIR}/tests/federation/exact-authorization.sh"
 append_matrix exact-grant "${revision}" ALLOWED 200 "${principal}" ''
 sibling='spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling'
@@ -224,6 +310,8 @@ publish_evidence exact-grant "${revision}" true true "${principal}"
 api_action revoke b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 exact grant revocation proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
+wait_grant_convergence revoked
+restart_b01_callers
 P5_EXPECTATION=revoked "${ROOT_DIR}/tests/federation/exact-authorization.sh"
 append_matrix revoked "${revision}" DENIED 403 "${principal}" 'principal absent from B02 listeners; B02 RBAC denied'
 publish_evidence revoked "${revision}" true false "${principal}"
