@@ -154,15 +154,17 @@ for owner_slug in pki-security b02-pricing; do
   fi
   chmod 0600 "${approval_file}"
 done
-pki_hash="$(openssl dgst -sha256 -r "${credentials_dir}/portal-pki-security-approval-token" | awk '{print $1}')"
-b02_hash="$(openssl dgst -sha256 -r "${credentials_dir}/portal-b02-pricing-approval-token" | awk '{print $1}')"
+pki_approval_token="$(<"${credentials_dir}/portal-pki-security-approval-token")"
+b02_approval_token="$(<"${credentials_dir}/portal-b02-pricing-approval-token")"
+pki_hash="$(printf '%s' "${pki_approval_token}" | openssl dgst -sha256 -r | awk '{print $1}')"
+b02_hash="$(printf '%s' "${b02_approval_token}" | openssl dgst -sha256 -r | awk '{print $1}')"
 approval_identities="$(jq -nc \
   --arg pkiHash "${pki_hash}" --arg b02Hash "${b02_hash}" \
   '[{tokenSha256:$pkiHash,subject:"pki-security-local",owners:["PKI/Security"]},{tokenSha256:$b02Hash,subject:"b02-pricing-owner-local",owners:["B02 Pricing Owner"]}]')"
 kubectl --context kind-mgmt -n portal create secret generic federation-portal-approvers \
   --from-literal=FEDERATION_APPROVAL_IDENTITIES="${approval_identities}" \
   --dry-run=client -o yaml | kubectl --context kind-mgmt apply -f - >/dev/null
-unset approval_identities pki_hash b02_hash
+unset approval_identities pki_hash b02_hash pki_approval_token b02_approval_token
 
 kubectl --context kind-mgmt apply \
   -f "${ROOT_DIR}/gitops/federation/platform/mgmt/portal.yaml" >/dev/null

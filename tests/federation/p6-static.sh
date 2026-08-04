@@ -75,6 +75,8 @@ grep -Fq '[[ "${permission}" == '\''write'\'' ]]' "${bootstrap}" || \
   fail 'portal repository permission is not verified as exact write access'
 grep -Fq '[[ "${is_admin}" == '\''false'\'' ]]' "${bootstrap}" || \
   fail 'portal Git identity non-admin status is not verified'
+grep -Fq 'printf '\''%s'\'' "${pki_approval_token}"' "${bootstrap}" || \
+  fail 'approver token hash does not use the newline-stripped bearer value'
 if rg -n -- '--username mesh.*federation-portal|generate-access-token.*--username mesh' "${bootstrap}"; then
   fail 'portal PAT is still minted for the administrative mesh identity'
 fi
