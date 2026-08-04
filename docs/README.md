@@ -29,6 +29,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Target-only P5 source-freeze failure](evidence/federation/20260804T203422Z-p7-target-clean-room-failed/summary.md)
+  records the stale P0-P4 freeze anchor and the exact seven-file P7 hardening
+  boundary. It is not an acceptance result.
 - [Target-only runtime Git publication failure](evidence/federation/20260804T213000Z-p7-target-clean-room-failed/summary.md)
   records the fail-closed empty remote repository and the strengthened exact-ref
   publication gate. It is not an acceptance result.

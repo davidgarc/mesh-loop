@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT_DIR}"
 BASE_SHA='39a6a0845d16d84bc1237571792922647115404f'
+P0_P4_HARDENING_SHA='34cd7e7b64248c565bc2cce5d80f3c5f18372b44'
 p5_root='gitops/federation/federation/b01-to-b02'
 grant="${p5_root}/b02-authorization/pricing-exact-allow.yaml"
 negative_deny="${p5_root}/b02-authorization/pricing-negative-default-deny.yaml"
@@ -14,10 +15,26 @@ for command_name in git jq rg yq; do command -v "${command_name}" >/dev/null 2>&
 
 # P5 is additive. Every accepted P0-P4 file in the touched product trees is
 # byte-identical, except the P4 static runner which is extended to discover P5.
+# Seven P0-P4 files were later changed by accepted P7 lifecycle safety work:
+# retired-demo isolation, exact ownership, canary hardening, and stable
+# post-restart generation proof. Freeze those exact files at the reviewed P7
+# hardening revision without moving the original P0-P4 baseline.
 while IFS= read -r path; do
+  expected_sha="${BASE_SHA}"
   [[ "${path}" == 'tests/federation/static.sh' ]] && continue
+  case "${path}" in
+    infra/bootstrap/federation/00-preflight.sh | \
+    infra/bootstrap/federation/40-in-domain-remote-secrets.sh | \
+    infra/bootstrap/federation/common.sh | \
+    infra/bootstrap/federation/down.sh | \
+    tests/federation/cleanup.sh | \
+    tests/federation/in-domain-multicluster.sh | \
+    tests/federation/topology.sh)
+      expected_sha="${P0_P4_HARDENING_SHA}"
+      ;;
+  esac
   [[ -f "${path}" ]] || fail "accepted file disappeared: ${path}"
-  [[ "$(git hash-object "${path}")" == "$(git rev-parse "${BASE_SHA}:${path}")" ]] || fail "accepted P0-P4 file changed: ${path}"
+  [[ "$(git hash-object "${path}")" == "$(git rev-parse "${expected_sha}:${path}")" ]] || fail "accepted P0-P4 file changed: ${path}"
 done < <(git ls-tree -r --name-only "${BASE_SHA}" -- infra/bootstrap/federation gitops/federation tests/federation)
 
 [[ "$(rg --files "${p5_root}/b01-negative-callers" -g '*.yaml' | sort | tr '\n' ' ')" == \
