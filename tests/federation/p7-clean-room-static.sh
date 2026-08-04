@@ -5,6 +5,7 @@ ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 nuke="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
 lifecycle="${ROOT_DIR}/tests/federation/p7-clean-room.sh"
 validator="${ROOT_DIR}/tests/federation/validate-evidence.sh"
+gitops_runtime="${ROOT_DIR}/infra/bootstrap/federation/gitops-runtime.sh"
 
 fail() {
   printf 'FAIL P7 clean-room static: %s\n' "$*" >&2
@@ -14,6 +15,7 @@ fail() {
 bash -n "${nuke}"
 bash -n "${lifecycle}"
 bash -n "${validator}"
+bash -n "${gitops_runtime}"
 
 nuke_plan="$(bash "${nuke}" --plan)"
 for required in \
@@ -86,6 +88,51 @@ grep -Fq 'old local runtime Git worktree survived the initial exact nuke' "${lif
   fail 'lifecycle does not prove old runtime Git worktree removal'
 grep -Fq 'management bootstrap did not create a fresh local runtime Git worktree' "${lifecycle}" || \
   fail 'lifecycle does not prove clean-room runtime Git bootstrap'
+for required in \
+  'federation_gitops_publish_revision "${revision}" || return 1' \
+  'GIT_TERMINAL_PROMPT=0 git' \
+  'http.lowSpeedLimit=1' \
+  'http.lowSpeedTime=10' \
+  'push origin main' \
+  'ls-remote --heads origin refs/heads/main' \
+  '[[ "${remote_revision}" == "${expected}" ]] && return 0' \
+  'Runtime Git main did not publish exact revision'; do
+  grep -Fq "${required}" "${gitops_runtime}" || \
+    fail "runtime Git publication gate omits ${required}"
+done
+if (
+  source "${gitops_runtime}"
+  federation_gitops_worktree() { printf '/unused-runtime-worktree\n'; }
+  federation_git() {
+    case " $* " in
+      *' add --all ' | *' diff --cached --quiet ') return 0 ;;
+      *' rev-parse HEAD ') printf '1111111111111111111111111111111111111111\n' ;;
+      *' push origin main ') return 1 ;;
+      *) return 1 ;;
+    esac
+  }
+  sleep() { :; }
+  federation_gitops_commit_push 'must propagate publication failure'
+) >/dev/null 2>&1; then
+  fail 'runtime Git commit helper masks a failed remote publication'
+fi
+if (
+  source "${gitops_runtime}"
+  federation_gitops_worktree() { printf '/unused-runtime-worktree\n'; }
+  federation_git() {
+    case " $* " in
+      *' push origin main ') return 0 ;;
+      *' ls-remote --heads origin refs/heads/main ')
+        printf '2222222222222222222222222222222222222222\trefs/heads/main\n'
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  sleep() { :; }
+  federation_gitops_publish_revision '1111111111111111111111111111111111111111' 1
+) >/dev/null 2>&1; then
+  fail 'runtime Git publication accepts a mismatched remote main revision'
+fi
 grep -Fq 'P7_LIFECYCLE_HOOK must be an absolute path' "${lifecycle}" || \
   fail 'lifecycle hook path is not guarded'
 grep -Fq 'assert_reproduced_target_boundary' "${lifecycle}" || \

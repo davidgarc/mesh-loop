@@ -73,27 +73,56 @@ federation_gitops_remote_url() {
 }
 
 federation_git() {
-  git -c "credential.helper=store --file=$(federation_gitops_credentials_file)" "$@"
+  GIT_TERMINAL_PROMPT=0 git \
+    -c "credential.helper=store --file=$(federation_gitops_credentials_file)" \
+    -c http.lowSpeedLimit=1 \
+    -c http.lowSpeedTime=10 \
+    "$@"
 }
 
 federation_gitops_current_revision() {
   federation_git -C "$(federation_gitops_worktree)" rev-parse HEAD
 }
 
+federation_gitops_publish_revision() {
+  local expected="$1"
+  local attempts="${2:-30}"
+  local remote_revision=''
+  local worktree
+  worktree="$(federation_gitops_worktree)"
+  for _ in $(seq 1 "${attempts}"); do
+    if federation_git -C "${worktree}" push origin main >/dev/null 2>&1; then
+      remote_revision="$(
+        federation_git -C "${worktree}" ls-remote --heads origin refs/heads/main 2>/dev/null | \
+          awk '$2 == "refs/heads/main" {print $1}' || true
+      )"
+      [[ "${remote_revision}" == "${expected}" ]] && return 0
+    fi
+    sleep 2
+  done
+  federation_log "Runtime Git main did not publish exact revision ${expected}" >&2
+  return 1
+}
+
 federation_gitops_commit_push() {
   local message="$1"
+  local changed='false'
   local worktree
   local revision
   worktree="$(federation_gitops_worktree)"
   federation_git -C "${worktree}" add --all
   if federation_git -C "${worktree}" diff --cached --quiet; then
     revision="$(federation_git -C "${worktree}" rev-parse HEAD)"
-    federation_log "Runtime Git already matches requested state at ${revision}" >&2
   else
     federation_git -C "${worktree}" commit -m "${message}" >/dev/null
     revision="$(federation_git -C "${worktree}" rev-parse HEAD)"
-    federation_git -C "${worktree}" push origin main >/dev/null
+    changed='true'
+  fi
+  federation_gitops_publish_revision "${revision}" || return 1
+  if [[ "${changed}" == 'true' ]]; then
     federation_log "Runtime Git advanced to ${revision}: ${message}" >&2
+  else
+    federation_log "Runtime Git already matches requested state at ${revision}" >&2
   fi
   printf '%s\n' "${revision}"
 }

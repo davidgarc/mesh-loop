@@ -29,6 +29,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Target-only runtime Git publication failure](evidence/federation/20260804T213000Z-p7-target-clean-room-failed/summary.md)
+  records the fail-closed empty remote repository and the strengthened exact-ref
+  publication gate. It is not an acceptance result.
 - [Target-only post-restart generation failure](evidence/federation/20260804T210000Z-p7-target-clean-room-failed/summary.md)
   records the stale pod-generation race and the strengthened stable-generation
   webhook gate. It is not an acceptance result.
