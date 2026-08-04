@@ -33,6 +33,7 @@ class RepositoryChange:
 class RepositoryFile:
     path: str
     content: str
+    sha: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ class GiteaFederationRepository:
             self._raise(response)
             payload = response.json()
             content = base64.b64decode(payload["content"]).decode("utf-8")
-            files[path] = RepositoryFile(path=path, content=content)
+            files[path] = RepositoryFile(path=path, content=content, sha=payload.get("sha"))
         return RepositorySnapshot(revision=revision, observed_at=datetime.now(UTC), files=files)
 
     def commit(
@@ -129,49 +130,37 @@ class GiteaFederationRepository:
         if not changed:
             return RepositoryCommit(False, head, tuple(change.path for change in changes))
 
-        commit_response = httpx.get(
-            self._url(f"/git/commits/{head}"), headers=self._headers, timeout=10.0
-        )
-        self._raise(commit_response)
-        commit_payload = commit_response.json()
-        base_tree = commit_payload.get("commit", {}).get("tree", {}).get("sha")
-        if not base_tree:
-            raise FederationAdapterError("Gitea commit response lacks a base tree SHA")
-        entries = []
+        operations: list[dict[str, str]] = []
         for change in changed:
-            entry: dict[str, str | None] = {
+            existing = current.files[change.path]
+            operation: dict[str, str] = {
+                "operation": (
+                    "delete" if change.content is None else "update" if existing else "create"
+                ),
                 "path": change.path,
-                "mode": "100644",
-                "type": "blob",
             }
-            if change.content is None:
-                entry["sha"] = None
-            else:
-                entry["content"] = change.content
-            entries.append(entry)
-        tree_response = httpx.post(
-            self._url("/git/trees"),
+            if existing:
+                if not existing.sha:
+                    raise FederationAdapterError(
+                        f"Gitea contents response lacks a blob SHA for {change.path}"
+                    )
+                operation["sha"] = existing.sha
+            if change.content is not None:
+                operation["content"] = base64.b64encode(
+                    change.content.encode("utf-8")
+                ).decode("ascii")
+            operations.append(operation)
+
+        change_response = httpx.post(
+            self._url("/contents"),
             headers=self._headers,
-            json={"base_tree": base_tree, "tree": entries},
+            json={"branch": self._branch, "message": message, "files": operations},
             timeout=15.0,
         )
-        self._raise(tree_response)
-        tree_sha = tree_response.json()["sha"]
-        create_response = httpx.post(
-            self._url("/git/commits"),
-            headers=self._headers,
-            json={"message": message, "tree": tree_sha, "parents": [head]},
-            timeout=15.0,
-        )
-        self._raise(create_response)
-        revision = create_response.json()["sha"]
-        ref_response = httpx.patch(
-            self._url(f"/git/refs/heads/{self._branch}"),
-            headers=self._headers,
-            json={"sha": revision, "force": False},
-            timeout=15.0,
-        )
-        self._raise(ref_response)
+        self._raise(change_response)
+        revision = change_response.json().get("commit", {}).get("sha")
+        if not revision:
+            raise FederationAdapterError("Gitea change-files response lacks a commit revision")
         return RepositoryCommit(True, revision, tuple(change.path for change in changes))
 
     def _head_revision(self) -> str:
