@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// All backend state is mocked; the suite never contacts or mutates a live mesh.
+
 import type { FederationState } from "../../src/types";
 
 const revision = "a5664f833387005e981b1e40fcdd63a0364f48b7";
@@ -122,7 +124,6 @@ function probe(id: string, httpStatus: number, observedPrincipal: string | null 
 async function openEvidence(page: Page, state: FederationState): Promise<void> {
   await page.route("**/api/federation/state", (route) => route.fulfill({ json: state }));
   await page.goto("/");
-  await page.getByRole("button", { name: "Federation Evidence" }).click();
 }
 
 test("renders revision-bound B01 to B02 effective evidence without mutation controls", async ({

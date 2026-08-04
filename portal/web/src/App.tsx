@@ -11,7 +11,6 @@ import {
   Boxes,
   CheckCircle2,
   GitBranch,
-  GitCompareArrows,
   Inbox,
   LayoutGrid,
   RadioTower,
@@ -41,7 +40,6 @@ import { Input, Label, Select, Textarea } from "./components/ui/form";
 import { Separator } from "./components/ui/separator";
 import { ThemeToggle } from "./components/theme-toggle";
 import { ThemeProvider } from "./components/theme-provider";
-import { FederationEvidenceScreen } from "./federation/FederationEvidenceScreen";
 import type {
   AccessRequest,
   AccessRequestPayload,
@@ -58,7 +56,7 @@ const demoImages = [
   "mesh-loop/pricing:0.1.0",
   "mesh-loop/inventory:0.1.0",
 ];
-type Screen = "apps" | "requests" | "catalog" | "federation";
+type Screen = "apps" | "requests" | "catalog";
 
 const initialPayload: AppPayload = {
   name: "loyalty",
@@ -94,13 +92,6 @@ export function App(): JSX.Element {
                 <Boxes className="h-4 w-4" />
                 Catalog
               </NavButton>
-              <NavButton
-                active={screen === "federation"}
-                onClick={() => setScreen("federation")}
-              >
-                <GitCompareArrows className="h-4 w-4" />
-                Federation Evidence
-              </NavButton>
             </nav>
 
             {screen === "apps" && <AppsScreen persona={persona} />}
@@ -114,7 +105,6 @@ export function App(): JSX.Element {
                 }}
               />
             )}
-            {screen === "federation" && <FederationEvidenceScreen persona={persona} />}
           </div>
         </div>
       </QueryClientProviderShell>

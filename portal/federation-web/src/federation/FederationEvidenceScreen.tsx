@@ -76,10 +76,11 @@ const journey = [
   },
 ] as const;
 
-export function FederationEvidenceScreen({ persona }: { persona: string }): JSX.Element {
+/** Read-only federation evidence surface; it intentionally exposes no mutation API. */
+export function FederationEvidenceScreen(): JSX.Element {
   const stateQuery = useQuery({
-    queryKey: ["federation-state", persona],
-    queryFn: () => getFederationState(persona),
+    queryKey: ["federation-state"],
+    queryFn: getFederationState,
     refetchInterval: (query) => {
       const state = query.state.data;
       return !state?.effective.available || state.effective.stale ? 4_000 : 15_000;
