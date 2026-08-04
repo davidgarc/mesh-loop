@@ -35,6 +35,7 @@ for required in \
   'snapshot_non_target_networks' \
   'non-target Kind inventory changed' \
   'non-target Docker-network inventory changed' \
+  'target container ${container} survived scoped teardown' \
   'HEAD:docs/evidence/federation' \
   'infra/bootstrap/federation/down.sh' \
   'rm -rf -- "${state_dir}"'; do

@@ -93,6 +93,12 @@ grep -Fq 'apply --dry-run=server' tests/federation/in-domain-multicluster.sh || 
   fail 'P2 MetalLB recovery gate does not invoke the live validating webhook without mutation'
 grep -Fq -- '--request-timeout=10s' tests/federation/in-domain-multicluster.sh || \
   fail 'P2 MetalLB recovery gate does not bound each live webhook request'
+if sed -n '/^federation_target_cluster_owned()/,/^}/p' infra/bootstrap/federation/common.sh | \
+  grep -Fq 'federation_kind_cluster_exists'; then
+  fail 'exact target ownership still depends on a redundant transient Kind inventory query'
+fi
+grep -Fq 'docker container inspect "${container}"' infra/bootstrap/federation/down.sh || \
+  fail 'target teardown still depends only on transient Kind inventory'
 bash -n tests/federation/b01-to-b02.sh
 bash -n tests/federation/bound-public-roots.sh
 bash -n tests/federation/p5-static.sh

@@ -15,7 +15,13 @@ federation_log 'Retired legacy east/west clusters and mesh-mgmt/mesh-east/mesh-w
 
 rc=0
 for cluster in b02-b b02-a b01-b b01-a mgmt; do
-  if ! federation_kind_cluster_exists "${cluster}"; then
+  container="$(federation_expected_node_container "${cluster}")"
+  if ! docker container inspect "${container}" >/dev/null 2>&1; then
+    if federation_kind_cluster_exists "${cluster}"; then
+      federation_warn "refusing inconsistent ${cluster}: Kind inventory exists without expected container ${container}"
+      rc=1
+      continue
+    fi
     federation_log "Target cluster ${cluster} is already absent"
     continue
   fi

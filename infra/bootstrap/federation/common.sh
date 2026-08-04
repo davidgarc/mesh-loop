@@ -343,8 +343,10 @@ federation_target_cluster_owned() {
   local container
   local network
 
-  federation_kind_cluster_exists "${cluster}" || return 1
   container="$(federation_expected_node_container "${cluster}")"
+  # `kind get clusters` is itself a Docker-label query and can briefly omit a
+  # newly created or restarted container under load. Prove ownership directly
+  # from the expected container, exact Kind label, and dedicated network.
   docker container inspect "${container}" >/dev/null 2>&1 || return 1
   federation_node_has_kind_label "${cluster}" "${container}" || return 1
 

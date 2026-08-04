@@ -102,11 +102,11 @@ validate_network_ownership() {
 
 for cluster in "${FEDERATION_CLUSTERS[@]}"; do
   container="$(federation_expected_node_container "${cluster}")"
-  if federation_kind_cluster_exists "${cluster}"; then
+  if docker container inspect "${container}" >/dev/null 2>&1; then
     federation_target_cluster_conforms "${cluster}" || \
       federation_die "refusing ambiguous cluster ${cluster}: pinned image, Kind label, subnet, and federation network ownership were not all proven"
-  elif docker container inspect "${container}" >/dev/null 2>&1; then
-    federation_die "refusing orphaned target-named container ${container}"
+  elif federation_kind_cluster_exists "${cluster}"; then
+    federation_die "refusing inconsistent cluster ${cluster}: Kind inventory exists without expected container ${container}"
   fi
 done
 
@@ -161,6 +161,9 @@ evidence_tree_before="$(git -C "${ROOT_DIR}" rev-parse 'HEAD:docs/evidence/feder
 "${ROOT_DIR}/infra/bootstrap/federation/down.sh"
 
 for cluster in "${FEDERATION_CLUSTERS[@]}"; do
+  container="$(federation_expected_node_container "${cluster}")"
+  docker container inspect "${container}" >/dev/null 2>&1 && \
+    federation_die "target container ${container} survived scoped teardown"
   federation_kind_cluster_exists "${cluster}" && \
     federation_die "target cluster ${cluster} survived scoped teardown"
   federation_docker_network_exists "$(federation_cluster_network "${cluster}")" && \
