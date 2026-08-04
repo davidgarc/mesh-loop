@@ -122,7 +122,7 @@ assert_network_attachments() {
   local expected
   for cluster in b01-a b01-b; do
     network="$(federation_cluster_network "${cluster}")"
-    expected="$(printf '%s\n%s\n' b01-a-control-plane b01-b-control-plane | sort)"
+    expected="$(printf '%s\n' b01-a-control-plane b01-b-control-plane mgmt-control-plane | sort)"
     actual="$(docker network inspect "${network}" --format '{{range .Containers}}{{println .Name}}{{end}}' | sed '/^$/d' | sort)"
     [[ "${actual}" == "${expected}" ]] || fail "${network} attachment inventory drifted"
   done
