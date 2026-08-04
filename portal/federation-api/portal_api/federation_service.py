@@ -11,6 +11,7 @@ from portal_api.federation_adapters import (
     RepositoryChange,
     RepositorySnapshot,
 )
+from portal_api.federation_auth import FederationActor
 from portal_api.federation_evidence import validate_probe_matrix
 from portal_api.federation_manifests import FederationManifestCatalog, ManifestCatalogError
 from portal_api.federation_schemas import (
@@ -23,6 +24,7 @@ from portal_api.federation_schemas import (
     FederationActionResponse,
     FederationStateRead,
     GrantRead,
+    OwnerApproval,
     ReconciliationRead,
     TrustRelationshipRead,
 )
@@ -111,11 +113,12 @@ class FederationService:
         self,
         action: str,
         request: FederationActionRequest,
+        actor: FederationActor,
     ) -> FederationActionResponse:
         requested_at = self._clock()
         if action in {"trust-bind", "trust-remove"}:
             relationship = self._relationship(request.resource_id)
-            self._require_owner(request, relationship.owner)
+            self._require_owner(actor, request.resource_id, relationship.owner)
             if action == "trust-remove":
                 snapshot = self._transition_snapshot(request.expected_revision)
                 if any(item.desired_present is not False for item in self._grant_reads(snapshot)):
@@ -139,7 +142,7 @@ class FederationService:
             target_apps = {cluster: ARGO_APPLICATIONS[cluster] for cluster in relationship.clusters}
         elif action in {"grant", "revoke"}:
             grant = self._grant(request.resource_id)
-            self._require_owner(request, grant.owner)
+            self._require_owner(actor, request.resource_id, grant.owner)
             if action == "grant":
                 snapshot = self._transition_snapshot(request.expected_revision)
                 if any(
@@ -159,7 +162,7 @@ class FederationService:
                 changes,
                 message=(
                     f"portal federation {action}: {request.resource_id}; "
-                    f"approved-by={request.approval.approved_by}"
+                    f"approved-by={actor.subject}"
                 ),
                 expected_revision=request.expected_revision,
             )
@@ -173,6 +176,11 @@ class FederationService:
             action=action,
             resource_id=request.resource_id,
             requested_at=requested_at,
+            approval=OwnerApproval(
+                owner=actor.owner,
+                approved_by=actor.subject,
+                reason=request.reason,
+            ),
             desired=DesiredChangeRead(
                 changed=commit.changed,
                 revision=commit.revision,
@@ -377,10 +385,10 @@ class FederationService:
         raise FederationNotFound(f"grant {resource_id} is not configured")
 
     @staticmethod
-    def _require_owner(request: FederationActionRequest, expected: str) -> None:
-        if request.approval.owner != expected:
+    def _require_owner(actor: FederationActor, resource_id: str, expected: str) -> None:
+        if actor.owner != expected:
             raise FederationApprovalError(
-                f"{request.resource_id} requires approval owned by {expected}"
+                f"{resource_id} requires approval owned by {expected}"
             )
 
     @staticmethod

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     gitea_token: SecretStr | None = Field(default=None)
     federation_gitea_repo: str = "federation"
     federation_gitea_branch: str = "main"
+    federation_approval_identities: SecretStr | None = Field(default=None)
     federation_trust_manifest_dir: Path | None = None
     federation_evidence_namespace: str = "federation-evidence"
     federation_evidence_configmap: str = "federation-effective-state"

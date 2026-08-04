@@ -124,6 +124,11 @@ spec:
                 secretKeyRef:
                   name: federation-portal-gitea-token
                   key: GITEA_TOKEN
+            - name: FEDERATION_APPROVAL_IDENTITIES
+              valueFrom:
+                secretKeyRef:
+                  name: federation-portal-approvers
+                  key: FEDERATION_APPROVAL_IDENTITIES
             - name: FEDERATION_EVIDENCE_NAMESPACE
               value: portal
             - name: FEDERATION_EVIDENCE_CONFIGMAP

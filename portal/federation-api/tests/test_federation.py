@@ -14,6 +14,7 @@ from portal_api.federation_adapters import (
     RepositoryFile,
     RepositorySnapshot,
 )
+from portal_api.federation_auth import FederationActor
 from portal_api.federation_manifests import (
     EXACT_ALLOW_MANIFEST,
     FederationManifestCatalog,
@@ -27,7 +28,6 @@ from portal_api.federation_schemas import (
     EffectiveProbeEvidence,
     EffectiveTrustEvidence,
     FederationActionRequest,
-    OwnerApproval,
 )
 from portal_api.federation_service import (
     FederationApprovalError,
@@ -36,7 +36,7 @@ from portal_api.federation_service import (
     FederationService,
 )
 from portal_api.federation_topology import GRANTS, TRUST_RELATIONSHIPS
-from portal_api.routers.federation import get_federation_service
+from portal_api.routers.federation import get_federation_actor, get_federation_service
 
 NOW = datetime(2026, 8, 3, 20, 0, tzinfo=UTC)
 REV_A = "a" * 40
@@ -273,12 +273,16 @@ def _service(
     )
 
 
-def _request(resource_id: str, owner: str, revision: str = REV_A) -> FederationActionRequest:
+def _request(resource_id: str, revision: str = REV_A) -> FederationActionRequest:
     return FederationActionRequest(
         resource_id=resource_id,
         expected_revision=revision,
-        approval=OwnerApproval(owner=owner, approved_by="owner@example.test", reason="approved"),
+        reason="approved for the bounded test",
     )
+
+
+def _actor(owner: str) -> FederationActor:
+    return FederationActor(subject="authenticated-owner@example.test", owner=owner)
 
 
 def test_state_separates_desired_reconciled_and_effective(
@@ -330,7 +334,7 @@ def test_grant_and_revoke_commit_only_exact_b02_policy(catalog: FederationManife
     service, repository, _, _ = _service(catalog)
     grant = GRANTS[0]
 
-    granted = service.act("grant", _request(grant.id, grant.owner))
+    granted = service.act("grant", _request(grant.id), _actor(grant.owner))
 
     assert granted.desired.revision == REV_B
     assert granted.desired.paths == list(grant.runtime_paths)
@@ -340,7 +344,7 @@ def test_grant_and_revoke_commit_only_exact_b02_policy(catalog: FederationManife
     assert granted.effective.current is False
     assert granted.effective.reason == "REVISION_MISMATCH"
 
-    revoked = service.act("revoke", _request(grant.id, grant.owner, REV_B))
+    revoked = service.act("revoke", _request(grant.id, REV_B), _actor(grant.owner))
 
     assert all(item.content is None for item in repository.commits[-1])
     assert revoked.desired.paths == list(grant.runtime_paths)
@@ -352,14 +356,18 @@ def test_trust_transition_uses_only_configured_manifests(
     service, repository, _, _ = _service(catalog)
     relationship = TRUST_RELATIONSHIPS[0]
 
-    response = service.act("trust-remove", _request(relationship.id, relationship.owner))
+    response = service.act(
+        "trust-remove", _request(relationship.id), _actor(relationship.owner)
+    )
 
     assert response.desired.paths == list(relationship.runtime_paths)
     for cluster, change in zip(relationship.clusters, repository.commits[-1], strict=True):
         assert change.content == catalog.trust_manifest(relationship, cluster, bound=False)
         assert "PRIVATE KEY" not in (change.content or "")
 
-    rebound = service.act("trust-bind", _request(relationship.id, relationship.owner, REV_B))
+    rebound = service.act(
+        "trust-bind", _request(relationship.id, REV_B), _actor(relationship.owner)
+    )
     assert rebound.desired.changed is True
     for cluster, change in zip(relationship.clusters, repository.commits[-1], strict=True):
         assert change.content == catalog.trust_manifest(relationship, cluster, bound=True)
@@ -374,7 +382,8 @@ def test_trust_removal_requires_grant_revocation(catalog: FederationManifestCata
     with pytest.raises(FederationConflict, match="revoke every exact grant"):
         service.act(
             "trust-remove",
-            _request(TRUST_RELATIONSHIPS[0].id, TRUST_RELATIONSHIPS[0].owner),
+            _request(TRUST_RELATIONSHIPS[0].id),
+            _actor(TRUST_RELATIONSHIPS[0].owner),
         )
 
     assert repository.commits == []
@@ -390,7 +399,7 @@ def test_grant_requires_both_configured_trust_relationships(
     service, repository, _, _ = _service(catalog, repository=FakeRepository(files))
 
     with pytest.raises(FederationConflict, match="both configured trust relationships"):
-        service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner))
+        service.act("grant", _request(GRANTS[0].id), _actor(GRANTS[0].owner))
 
     assert repository.commits == []
 
@@ -401,16 +410,22 @@ def test_destination_and_pki_ownership_are_not_interchangeable(
     service, _, _, _ = _service(catalog)
 
     with pytest.raises(FederationApprovalError):
-        service.act("grant", _request(GRANTS[0].id, "PKI/Security"))
+        service.act("grant", _request(GRANTS[0].id), _actor("PKI/Security"))
     with pytest.raises(FederationApprovalError):
-        service.act("trust-remove", _request(TRUST_RELATIONSHIPS[0].id, "B02 Pricing Owner"))
+        service.act(
+            "trust-remove",
+            _request(TRUST_RELATIONSHIPS[0].id),
+            _actor("B02 Pricing Owner"),
+        )
 
 
 def test_optimistic_revision_conflict_prevents_commit(catalog: FederationManifestCatalog) -> None:
     service, repository, _, _ = _service(catalog)
 
     with pytest.raises(FederationConflict):
-        service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner, "f" * 40))
+        service.act(
+            "grant", _request(GRANTS[0].id, "f" * 40), _actor(GRANTS[0].owner)
+        )
 
     assert repository.commits == []
 
@@ -444,6 +459,7 @@ def test_http_contract_uses_camel_case_and_guided_action(
     from portal_api.main import app
 
     app.dependency_overrides[get_federation_service] = lambda: service
+    app.dependency_overrides[get_federation_actor] = lambda: _actor(GRANTS[0].owner)
     try:
         with TestClient(app) as client:
             state = client.get("/federation/state")
@@ -452,11 +468,7 @@ def test_http_contract_uses_camel_case_and_guided_action(
                 json={
                     "resourceId": GRANTS[0].id,
                     "expectedRevision": REV_A,
-                    "approval": {
-                        "owner": GRANTS[0].owner,
-                        "approvedBy": "owner@example.test",
-                        "reason": "approved",
-                    },
+                    "reason": "approved for the bounded HTTP test",
                 },
             )
     finally:
@@ -467,6 +479,11 @@ def test_http_contract_uses_camel_case_and_guided_action(
     assert "effective" in state.json()
     assert action.status_code == 200
     assert action.json()["desired"]["paths"] == list(GRANTS[0].runtime_paths)
+    assert action.json()["approval"] == {
+        "owner": GRANTS[0].owner,
+        "approvedBy": "authenticated-owner@example.test",
+        "reason": "approved for the bounded HTTP test",
+    }
 
 
 def test_standalone_app_exposes_only_health_and_federation_routes() -> None:
@@ -486,6 +503,57 @@ def test_standalone_app_exposes_only_health_and_federation_routes() -> None:
         "/federation/state",
         "/healthz",
     ]
+
+
+def test_mutation_requires_authenticated_actor(catalog: FederationManifestCatalog) -> None:
+    service, _, _, _ = _service(catalog)
+    from portal_api.main import app
+
+    app.dependency_overrides[get_federation_service] = lambda: service
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/federation/actions/grant",
+                json={
+                    "resourceId": GRANTS[0].id,
+                    "expectedRevision": REV_A,
+                    "reason": "caller has no authenticated owner",
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_caller_asserted_approval_fields_are_rejected(
+    catalog: FederationManifestCatalog,
+) -> None:
+    service, _, _, _ = _service(catalog)
+    from portal_api.main import app
+
+    app.dependency_overrides[get_federation_service] = lambda: service
+    app.dependency_overrides[get_federation_actor] = lambda: _actor(GRANTS[0].owner)
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/federation/actions/grant",
+                json={
+                    "resourceId": GRANTS[0].id,
+                    "expectedRevision": REV_A,
+                    "reason": "server derives approver identity",
+                    "approval": {
+                        "owner": GRANTS[0].owner,
+                        "approvedBy": "self-asserted@example.test",
+                        "reason": "must not be accepted",
+                    },
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
 
 
 def test_absent_evidence_is_never_current(catalog: FederationManifestCatalog) -> None:
@@ -515,7 +583,11 @@ def test_unknown_resource_id_cannot_create_a_grant(catalog: FederationManifestCa
     service, repository, _, _ = _service(catalog)
 
     with pytest.raises(FederationNotFound):
-        service.act("grant", _request("b01-checkout-to-anything", GRANTS[0].owner))
+        service.act(
+            "grant",
+            _request("b01-checkout-to-anything"),
+            _actor(GRANTS[0].owner),
+        )
 
     assert repository.commits == []
 
@@ -528,7 +600,7 @@ def test_idempotent_grant_does_not_create_a_revision(
         files[path] = EXACT_ALLOW_MANIFEST
     service, repository, _, _ = _service(catalog, repository=FakeRepository(files))
 
-    response = service.act("grant", _request(GRANTS[0].id, GRANTS[0].owner))
+    response = service.act("grant", _request(GRANTS[0].id), _actor(GRANTS[0].owner))
 
     assert response.desired.changed is False
     assert response.desired.revision == REV_A

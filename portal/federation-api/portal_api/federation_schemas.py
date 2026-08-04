@@ -13,7 +13,7 @@ def _camel(value: str) -> str:
 
 
 class FederationModel(BaseModel):
-    model_config = ConfigDict(alias_generator=_camel, populate_by_name=True)
+    model_config = ConfigDict(alias_generator=_camel, populate_by_name=True, extra="forbid")
 
 
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40,64}$")]
@@ -180,7 +180,7 @@ class OwnerApproval(FederationModel):
 class FederationActionRequest(FederationModel):
     resource_id: str = Field(pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", max_length=128)
     expected_revision: Sha
-    approval: OwnerApproval
+    reason: str = Field(min_length=3, max_length=1000)
 
 
 class DesiredChangeRead(FederationModel):
@@ -193,6 +193,7 @@ class FederationActionResponse(FederationModel):
     action: Literal["trust-bind", "trust-remove", "grant", "revoke"]
     resource_id: str
     requested_at: datetime
+    approval: OwnerApproval
     desired: DesiredChangeRead
     reconciliation: ReconciliationRead
     effective: EffectiveRead

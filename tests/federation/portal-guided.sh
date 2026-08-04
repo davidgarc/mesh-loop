@@ -28,6 +28,7 @@ kubectl --context kind-mgmt -n portal port-forward service/portal-api \
 pf_pid="$!"
 cleanup() {
   kill "${pf_pid}" >/dev/null 2>&1 || true
+  unset pki_approval_token b02_approval_token
   rm -f -- "${pf_log}"
 }
 trap cleanup EXIT
@@ -40,6 +41,14 @@ curl --silent --fail "http://127.0.0.1:${portal_port}/healthz" >/dev/null || {
   fail 'portal API did not become reachable'
 }
 
+credentials_dir="$(federation_state_dir)/credentials"
+pki_approval_file="${credentials_dir}/portal-pki-security-approval-token"
+b02_approval_file="${credentials_dir}/portal-b02-pricing-approval-token"
+[[ -s "${pki_approval_file}" && -s "${b02_approval_file}" ]] || \
+  fail 'runtime-only portal approver credentials are absent'
+pki_approval_token="$(<"${pki_approval_file}")"
+b02_approval_token="$(<"${b02_approval_file}")"
+
 api_get() {
   curl --silent --show-error --fail "http://127.0.0.1:${portal_port}/federation/state"
 }
@@ -49,24 +58,29 @@ api_action() {
   local action="$1"
   local resource_id="$2"
   local expected_revision="$3"
-  local owner="$4"
-  local reason="$5"
+  local token="$4"
+  local expected_owner="$5"
+  local expected_subject="$6"
+  local reason="$7"
   local payload
   local response
   payload="$(jq -n \
     --arg resourceId "${resource_id}" \
     --arg expectedRevision "${expected_revision}" \
-    --arg owner "${owner}" \
-    --arg approvedBy 'release-qa' \
     --arg reason "${reason}" \
-    '{resourceId:$resourceId,expectedRevision:$expectedRevision,approval:{owner:$owner,approvedBy:$approvedBy,reason:$reason}}')"
+    '{resourceId:$resourceId,expectedRevision:$expectedRevision,reason:$reason}')"
   response="$(curl --silent --show-error --fail-with-body \
+    -H "Authorization: Bearer ${token}" \
     -H 'Content-Type: application/json' \
     --data "${payload}" \
     "http://127.0.0.1:${portal_port}/federation/actions/${action}")" || \
     fail "portal action ${action}/${resource_id} failed: ${response}"
   action_revision="$(jq -r '.desired.revision' <<<"${response}")"
   [[ "${action_revision}" =~ ^[0-9a-f]{40}$ ]] || fail "portal action ${action} returned an invalid revision"
+  [[ "$(jq -r '.approval.owner' <<<"${response}")" == "${expected_owner}" ]] || \
+    fail "portal action ${action} did not derive owner from the authenticated actor"
+  [[ "$(jq -r '.approval.approvedBy' <<<"${response}")" == "${expected_subject}" ]] || \
+    fail "portal action ${action} did not derive approvedBy from the authenticated actor"
 }
 
 wait_reconciled() {
@@ -251,10 +265,21 @@ publish_evidence() {
 state="$(api_get)" || fail 'portal federation state is unavailable'
 revision="$(jq -r '.desired.revision' <<<"${state}")"
 [[ "${revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'portal did not expose current runtime Git revision'
+unauth_payload="$(jq -n --arg resourceId 'b01-checkout-to-b02-pricing' \
+  --arg expectedRevision "${revision}" \
+  '{resourceId:$resourceId,expectedRevision:$expectedRevision,reason:"missing authentication negative proof"}')"
+unauth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+  -H 'Content-Type: application/json' --data "${unauth_payload}" \
+  "http://127.0.0.1:${portal_port}/federation/actions/grant")"
+[[ "${unauth_status}" == '401' ]] || fail "unauthenticated mutation returned ${unauth_status}, expected 401"
+[[ "$(jq -r '.desired.revision' <<<"$(api_get)")" == "${revision}" ]] || \
+  fail 'unauthenticated mutation changed desired Git revision'
 grant_state="$(jq -r '.grants[] | select(.id == "b01-checkout-to-b02-pricing") | .desiredPresent' <<<"${state}")"
 [[ "${grant_state}" != 'null' && -n "${grant_state}" ]] || fail 'portal reported a drifted initial grant state'
 if [[ "${grant_state}" == 'true' ]]; then
-  api_action revoke b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 recovery from interrupted temporary grant'
+  api_action revoke b01-checkout-to-b02-pricing "${revision}" \
+    "${b02_approval_token}" 'B02 Pricing Owner' 'b02-pricing-owner-local' \
+    'P6 recovery from interrupted temporary grant'
   revision="${action_revision}"
   wait_reconciled "${revision}"
   wait_grant_convergence revoked
@@ -263,9 +288,13 @@ fi
 
 # PKI/Security removes each directional public-root binding. Each action is an
 # atomic, topology-locked Git commit; no workload resource is directly applied.
-api_action trust-remove b01-trusts-b02 "${revision}" 'PKI/Security' 'P6 guided local-root failure proof'
+api_action trust-remove b01-trusts-b02 "${revision}" \
+  "${pki_approval_token}" 'PKI/Security' 'pki-security-local' \
+  'P6 guided local-root failure proof'
 revision="${action_revision}"
-api_action trust-remove b02-trusts-b01 "${revision}" 'PKI/Security' 'P6 guided local-root failure proof'
+api_action trust-remove b02-trusts-b01 "${revision}" \
+  "${pki_approval_token}" 'PKI/Security' 'pki-security-local' \
+  'P6 guided local-root failure proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
 wait_root_convergence 1
@@ -275,9 +304,13 @@ append_matrix trustless "${revision}" FAILED 503 '' 'CERTIFICATE_VERIFY_FAILED; 
 publish_evidence trustless "${revision}" false false ''
 
 # Restore trust and retain B02 default-deny with no exact grant.
-api_action trust-bind b01-trusts-b02 "${revision}" 'PKI/Security' 'P6 guided bound public-root proof'
+api_action trust-bind b01-trusts-b02 "${revision}" \
+  "${pki_approval_token}" 'PKI/Security' 'pki-security-local' \
+  'P6 guided bound public-root proof'
 revision="${action_revision}"
-api_action trust-bind b02-trusts-b01 "${revision}" 'PKI/Security' 'P6 guided bound public-root proof'
+api_action trust-bind b02-trusts-b01 "${revision}" \
+  "${pki_approval_token}" 'PKI/Security' 'pki-security-local' \
+  'P6 guided bound public-root proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
 wait_root_convergence 2
@@ -287,16 +320,19 @@ principal='spiffe://b01.mesh.local/ns/checkout/sa/checkout'
 append_matrix trust-only "${revision}" DENIED 403 "${principal}" 'B02 RBAC default-deny; app unchanged'
 publish_evidence trust-only "${revision}" true false "${principal}"
 
-# Prove that a false owner assertion cannot create a commit before the B02-owned grant.
+# Prove that the authenticated PKI actor cannot exercise B02-owned authorization.
 bad_payload="$(jq -n --arg resourceId 'b01-checkout-to-b02-pricing' --arg expectedRevision "${revision}" \
-  '{resourceId:$resourceId,expectedRevision:$expectedRevision,approval:{owner:"B01 Checkout Owner",approvedBy:"release-qa",reason:"negative owner-boundary proof"}}')"
+  '{resourceId:$resourceId,expectedRevision:$expectedRevision,reason:"negative authenticated-owner-boundary proof"}')"
 bad_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+  -H "Authorization: Bearer ${pki_approval_token}" \
   -H 'Content-Type: application/json' --data "${bad_payload}" \
   "http://127.0.0.1:${portal_port}/federation/actions/grant")"
-[[ "${bad_status}" == '403' ]] || fail "wrong-owner grant returned ${bad_status}, expected 403"
-[[ "$(jq -r '.desired.revision' <<<"$(api_get)")" == "${revision}" ]] || fail 'wrong-owner grant changed desired Git revision'
+[[ "${bad_status}" == '403' ]] || fail "wrong authenticated owner grant returned ${bad_status}, expected 403"
+[[ "$(jq -r '.desired.revision' <<<"$(api_get)")" == "${revision}" ]] || fail 'wrong authenticated owner changed desired Git revision'
 
-api_action grant b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 exact B01 checkout access proof'
+api_action grant b01-checkout-to-b02-pricing "${revision}" \
+  "${b02_approval_token}" 'B02 Pricing Owner' 'b02-pricing-owner-local' \
+  'P6 exact B01 checkout access proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
 wait_grant_convergence grant
@@ -307,7 +343,9 @@ sibling='spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling'
 append_matrix sibling-denied "${revision}" DENIED 403 "${sibling}" 'B02 RBAC denied sibling identity'
 publish_evidence exact-grant "${revision}" true true "${principal}"
 
-api_action revoke b01-checkout-to-b02-pricing "${revision}" 'B02 Pricing Owner' 'P6 exact grant revocation proof'
+api_action revoke b01-checkout-to-b02-pricing "${revision}" \
+  "${b02_approval_token}" 'B02 Pricing Owner' 'b02-pricing-owner-local' \
+  'P6 exact grant revocation proof'
 revision="${action_revision}"
 wait_reconciled "${revision}"
 wait_grant_convergence revoked

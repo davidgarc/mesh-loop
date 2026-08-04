@@ -34,6 +34,19 @@ grep -Fq 'spiffe://b01.mesh.local/ns/checkout/sa/checkout' \
   "${api_root}/portal_api/federation_topology.py" || fail 'full source SPIFFE model is absent'
 grep -Fq 'spiffe://b02.mesh.local/ns/pricing/sa/pricing' \
   "${api_root}/portal_api/federation_topology.py" || fail 'full destination SPIFFE model is absent'
+grep -Fq 'extra="forbid"' "${api_root}/portal_api/federation_schemas.py" || \
+  fail 'federation request schemas do not reject caller-injected approval fields'
+if rg -n 'approval: OwnerApproval' "${api_root}/portal_api/federation_schemas.py" | \
+  grep -F 'FederationActionRequest'; then
+  fail 'federation action request still accepts a caller-asserted approval'
+fi
+grep -Fq 'HTTPBearer(auto_error=False)' "${api_root}/portal_api/routers/federation.py" || \
+  fail 'federation mutation authentication is absent'
+grep -Fq 'authenticate_federation_actor' "${api_root}/portal_api/routers/federation.py" || \
+  fail 'federation mutation actor is not server-authenticated'
+grep -Fq 'approver identities must map one distinct actor to each configured owner' \
+  "${api_root}/portal_api/federation_auth.py" || \
+  fail 'distinct PKI and B02 owner identities are not enforced'
 
 for application in federation-b01-a federation-b01-b federation-b02-a federation-b02-b; do
   grep -Fq "${application}" "${manifest}" || fail "${application} is absent from scoped portal RBAC"
@@ -52,6 +65,27 @@ fi
 if rg -n '^kind: Secret$|trustDomainAliases:|client-key-data:|client-certificate-data:' "${manifest}"; then
   fail 'portal deployment contains a Secret object, credential data, or trust alias'
 fi
+grep -Fq 'name: federation-portal-approvers' "${manifest}" || \
+  fail 'runtime-only server-side approver mapping is not injected'
+
+bootstrap='infra/bootstrap/federation/58-portal.sh'
+grep -Fq "portal_user='federation-portal'" "${bootstrap}" || \
+  fail 'dedicated portal Git identity is absent'
+grep -Fq '[[ "${permission}" == '\''write'\'' ]]' "${bootstrap}" || \
+  fail 'portal repository permission is not verified as exact write access'
+grep -Fq '[[ "${is_admin}" == '\''false'\'' ]]' "${bootstrap}" || \
+  fail 'portal Git identity non-admin status is not verified'
+if rg -n -- '--username mesh.*federation-portal|generate-access-token.*--username mesh' "${bootstrap}"; then
+  fail 'portal PAT is still minted for the administrative mesh identity'
+fi
+
+guided='tests/federation/portal-guided.sh'
+grep -Fq 'Authorization: Bearer ${token}' "${guided}" || \
+  fail 'guided mutations do not authenticate the server-derived actor'
+grep -Fq "unauth_status" "${guided}" || \
+  fail 'guided proof lacks an unauthenticated-mutation denial'
+grep -Fq 'Authorization: Bearer ${pki_approval_token}' "${guided}" || \
+  fail 'guided proof lacks the authenticated wrong-owner denial'
 
 grep -Fq '503 → 403 → 200 → 403 → 403' \
   "${web_root}/src/federation/FederationEvidenceScreen.tsx" || \
