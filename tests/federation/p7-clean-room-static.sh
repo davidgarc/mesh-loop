@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 nuke="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
 lifecycle="${ROOT_DIR}/tests/federation/p7-clean-room.sh"
+validator="${ROOT_DIR}/tests/federation/validate-evidence.sh"
 
 fail() {
   printf 'FAIL P7 clean-room static: %s\n' "$*" >&2
@@ -12,6 +13,7 @@ fail() {
 
 bash -n "${nuke}"
 bash -n "${lifecycle}"
+bash -n "${validator}"
 
 nuke_plan="$(bash "${nuke}" --plan)"
 for required in \
@@ -78,8 +80,44 @@ grep -Fq 'P7_LIFECYCLE_HOOK must be an absolute path' "${lifecycle}" || \
   fail 'lifecycle hook path is not guarded'
 grep -Fq 'assert_reproduced_target_boundary' "${lifecycle}" || \
   fail 'lifecycle does not retain and validate the reproduced target'
+for required in \
+  'mesh-loop.federation.p7-clean-room/v1' \
+  'status:"INCOMPLETE"' \
+  'lifecycle.final.tmp' \
+  'shasum -a 256' \
+  'p5-gitops-sequence.tsv' \
+  'p6-effective-state.json' \
+  'p6-guided-probes.json' \
+  'run-scoped clean-room evidence contains prohibited credential material'; do
+  grep -Fq "${required}" "${lifecycle}" || fail "lifecycle evidence manifest omits ${required}"
+done
+hook_line="$(grep -nF 'run_hook lifecycle-complete p7' "${lifecycle}" | cut -d: -f1)"
+finalize_line="$(grep -nF 'mv "${evidence_dir}/lifecycle.final.tmp" "${evidence_dir}/lifecycle.json"' "${lifecycle}" | cut -d: -f1)"
+[[ "${hook_line}" =~ ^[0-9]+$ && "${finalize_line}" =~ ^[0-9]+$ && "${hook_line}" -lt "${finalize_line}" ]] || \
+  fail 'lifecycle can persist PASS before the completion hook succeeds'
+for required in \
+  'unknownRequiredArtifacts:0' \
+  'missingRequiredArtifacts:0' \
+  'P5 GitOps evidence is not the exact G0-G4 sequence' \
+  'P6 probe evidence has unknown, missing, or incorrect matrix rows' \
+  'P6 effective-state probes differ from the retained probe artifact' \
+  'merge-base --is-ancestor' \
+  'P5 G0-G4 revisions are not five distinct commits' \
+  'P6 stage revisions are not distinct' \
+  'all(.domains[]; ([.rootFingerprints[]] | sort) == $liveRoots)' \
+  '.evidenceRevision == "p6-\(.id)-\(.desiredRevision[0:12])"' \
+  'digest differs from the clean-room manifest' \
+  'remote discovery credential boundary is unsafe' \
+  'tests/federation/bound-public-roots.sh' \
+  'tests/federation/exact-authorization.sh' \
+  'validator-live-matrix.log' \
+  'liveMatrixLogSha256' \
+  'rg -q -i' \
+  'PASS federation evidence validator'; do
+  grep -Fq "${required}" "${validator}" || fail "final evidence validator omits ${required}"
+done
 if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' "${lifecycle}"; then
   fail 'lifecycle must not evaluate hook-provided shell text'
 fi
 
-printf 'PASS P7 clean-room static: exact prior-target nuke, ambient baseline rollback, P0-P6 reproduction, retained secure-revoked target, runtime Git clean bootstrap, and hook contract are source-validated\n'
+printf 'PASS P7 clean-room static: exact prior-target nuke, ambient baseline rollback, P0-P6 reproduction, retained secure-revoked target, run-scoped sanitized artifacts, deterministic zero-unknown validator, runtime Git clean bootstrap, and hook contract are source-validated\n'

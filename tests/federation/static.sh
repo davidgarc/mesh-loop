@@ -104,6 +104,7 @@ bash -n tests/federation/p7-upgrade-matrix.sh
 bash -n tests/federation/p7-upgrade-static.sh
 bash -n tests/federation/p7-clean-room.sh
 bash -n tests/federation/p7-clean-room-static.sh
+bash -n tests/federation/validate-evidence.sh
 
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck infra/bootstrap/federation/*.sh tests/federation/*.sh || fail 'shellcheck failed'

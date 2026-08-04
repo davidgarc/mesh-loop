@@ -10,6 +10,8 @@ NUKE_SCRIPT="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
 current_step='initialization'
 baseline_worktree=''
 tmp_dir=''
+evidence_dir=''
+started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 fail() {
   printf 'FAIL P7 clean-room lifecycle: %s\n' "$*" >&2
@@ -64,7 +66,7 @@ case "${1:-}" in
     ;;
 esac
 
-for command_name in cmp docker git kind make mktemp sort; do
+for command_name in awk cmp cp date docker git jq kind make mktemp mv rg rm shasum sort uname; do
   federation_require_cmd "${command_name}"
 done
 federation_ensure_docker_running
@@ -220,6 +222,9 @@ run_step baseline-worktree-add "${ROOT_DIR}" git worktree add --detach "${baseli
 [[ "$(git -C "${baseline_worktree}" rev-parse HEAD)" == "${baseline_sha}" ]] || \
   fail 'detached baseline worktree did not resolve to the accepted P0 ref'
 run_baseline_cycle baseline-rollback
+evidence_dir="$(federation_state_dir)/evidence/${run_id}"
+mkdir -p "${evidence_dir}"
+chmod 0700 "${evidence_dir}"
 
 run_step p1-preflight "${ROOT_DIR}" make federation-preflight
 run_step p1-topology "${ROOT_DIR}" "${ROOT_DIR}/infra/bootstrap/federation/10-kind.sh"
@@ -274,7 +279,49 @@ fi
 [[ -z "$(git -C "${ROOT_DIR}" status --porcelain --untracked-files=all)" ]] || \
   fail 'target source worktree changed during the clean-room release lifecycle'
 
+for artifact in p5-gitops-sequence.tsv p6-effective-state.json p6-guided-probes.json; do
+  [[ -f "$(federation_state_dir)/evidence/${artifact}" ]] || \
+    fail "required final evidence artifact ${artifact} is absent"
+  cp "$(federation_state_dir)/evidence/${artifact}" "${evidence_dir}/${artifact}"
+  chmod 0600 "${evidence_dir}/${artifact}"
+done
+artifact_records='[]'
+for artifact in p5-gitops-sequence.tsv p6-effective-state.json p6-guided-probes.json; do
+  artifact_records="$(jq -c --arg name "${artifact}" \
+    --arg sha256 "$(shasum -a 256 "${evidence_dir}/${artifact}" | awk '{print $1}')" \
+    '. + [{name:$name,sha256:$sha256}]' <<<"${artifact_records}")"
+done
+pre_networks="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/pre-unrelated-networks")"
+post_networks="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/post-unrelated-networks")"
+jq -n \
+  --arg schemaVersion 'mesh-loop.federation.p7-clean-room/v1' \
+  --arg runId "${run_id}" --arg targetSha "${target_sha}" \
+  --arg baselineSha "${baseline_sha}" --arg runtimeRevision "${runtime_revision}" \
+  --arg startedAt "${started_at}" --arg completedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg hostArchitecture "$(uname -m)" \
+  --argjson preUnrelatedNetworks "${pre_networks}" \
+  --argjson postUnrelatedNetworks "${post_networks}" \
+  --argjson artifacts "${artifact_records}" \
+  '{schemaVersion:$schemaVersion,runId:$runId,targetSha:$targetSha,
+    baselineSha:$baselineSha,runtimeRevision:$runtimeRevision,
+    startedAt:$startedAt,completedAt:$completedAt,hostArchitecture:$hostArchitecture,
+    priorTargetNuked:true,ambientBaselineReproven:true,p0ThroughP6Reproduced:true,
+    terminalAuthorization:"revoked",targetRetained:true,
+    preUnrelatedNetworks:$preUnrelatedNetworks,
+    postUnrelatedNetworks:$postUnrelatedNetworks,artifacts:$artifacts,status:"INCOMPLETE"}' \
+  >"${evidence_dir}/lifecycle.pending.json"
+chmod 0600 "${evidence_dir}/lifecycle.pending.json"
+jq '.status = "PASS"' "${evidence_dir}/lifecycle.pending.json" \
+  >"${evidence_dir}/lifecycle.final.tmp"
+chmod 0600 "${evidence_dir}/lifecycle.final.tmp"
+if rg -q -i 'BEGIN ([A-Z]+ )?PRIVATE KEY|client[-_]?key[-_]?data|client[-_]?certificate[-_]?data|["[:space:]]token["[:space:]]*:|bearer[-_]?token|["[:space:]]password["[:space:]]*:|session[-_]?cookie' \
+  "${evidence_dir}"; then
+  fail 'run-scoped clean-room evidence contains prohibited credential material'
+fi
+
 run_hook lifecycle-complete p7
+rm -f -- "${evidence_dir}/lifecycle.pending.json"
+mv "${evidence_dir}/lifecycle.final.tmp" "${evidence_dir}/lifecycle.json"
 printf 'PASS P7 clean-room lifecycle: prior target state was exactly nuked; ambient baseline %s was restored and re-proven; P0-P6 reproduced at %s; secure-revoked five-cluster target retained; non-target inventory preserved\n' \
   "${baseline_sha}" \
   "${target_sha}"

@@ -328,5 +328,26 @@ baseline restoration, clean-room target reproduction, inventory parity, and the
 retained secure grant-revoked terminal state. The ambient rollback baseline is
 not modified by that target lifecycle.
 
+The lifecycle writes a sanitized, run-scoped manifest plus the exact P5 GitOps
+sequence and P6 effective/probe artifacts under
+`.demo/federation/evidence/<run-id>/`. After it passes, validate the retained
+live target and artifacts with the same immutable tuple:
+
+```sh
+make \
+  P7_TARGET_SHA=<clean-room-target-sha> \
+  P7_RUN_ID=<same-clean-room-run-id> \
+  federation-p7-evidence-validate
+```
+
+The validator fails on missing files, duplicate/unknown P5 or P6 rows,
+source/runtime drift, unsafe remote-Secret metadata, adjacent revision residue,
+credential patterns, artifact-digest drift, nonexistent/non-ancestral GitOps
+revisions, or a non-revoked terminal state. It also reruns the live bound-root,
+SDS, SNI/SAN, pass-through, exact-principal, reverse, negative, and revoked
+authorization matrices; stored JSON alone cannot satisfy it. Its report records
+the named assertion count and requires zero unknown or missing required
+artifacts. Credential scanning is quiet so rejected content is never echoed.
+
 Until the mixed-version rehearsal, clean-room run, evidence validator, and owner
 sign-off pass, report the federation target as **implementation in progress**.

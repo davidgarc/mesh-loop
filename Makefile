@@ -24,7 +24,7 @@ LOG_DIR := .logs
 	federation-p7-rotation-rollback federation-p7-emergency-revoke \
 	federation-p7-emergency-recover federation-p7-restart federation-p7-upgrade-plan \
 	federation-p7-upgrade-preflight federation-p7-upgrade-canary federation-p7-upgrade-restore \
-	federation-p7-clean-room-plan federation-acceptance-p7 \
+	federation-p7-clean-room-plan federation-acceptance-p7 federation-p7-evidence-validate \
 	federation-down federation-nuke
 
 define not_implemented
@@ -255,6 +255,9 @@ federation-p7-clean-room-plan: ## Print the exact nuke, baseline rollback, and P
 
 federation-acceptance-p7: federation-p7-static ## Execute the confirmed clean-room lifecycle and retain the reproduced target.
 	@P7_TARGET_SHA="$(P7_TARGET_SHA)" P7_RUN_ID="$(P7_RUN_ID)" tests/federation/p7-clean-room.sh --confirm-clean-room-release
+
+federation-p7-evidence-validate: ## Validate the retained clean-room manifest, sanitized artifacts, and live secure-revoked target.
+	@P7_TARGET_SHA="$(P7_TARGET_SHA)" P7_RUN_ID="$(P7_RUN_ID)" tests/federation/validate-evidence.sh --live
 
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
