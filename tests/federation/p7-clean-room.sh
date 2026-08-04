@@ -32,8 +32,8 @@ print_plan() {
 P7 clean-room lifecycle plan
 baseline-sha ${FROZEN_BASELINE_SHA}
 target-sha ${P7_TARGET_SHA:-<required-for-execution>}
-01 initial-target-nuke: infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target
-02 p0-before: make acceptance-phase00; make up; MESH_LOOP_SKIP_HOSTS=1 make demo; NO_COLOR=1 make status; make smoke; make down
+01 prior-target-nuke: infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target
+02 baseline-rollback: make acceptance-phase00; make up; MESH_LOOP_SKIP_HOSTS=1 make demo; NO_COLOR=1 make status; make smoke; make down
 03 p1: make federation-preflight; infra/bootstrap/federation/10-kind.sh; make federation-acceptance-p1
 04 p2: make federation-pki; make federation-gitops; make federation-in-domain; make federation-acceptance-p2
 05 p3: make federation-p3-apply; make federation-acceptance-p3; rollback; re-accept P2; identically reapply/re-accept P3
@@ -45,9 +45,7 @@ target-sha ${P7_TARGET_SHA:-<required-for-execution>}
 11 p5-g3: make federation-p5-g3; P5_EXPECTATION=grant make federation-acceptance-p5
 12 p5-g4: make federation-p5-g4; P5_EXPECTATION=revoked make federation-acceptance-p5
 13 p6: make federation-portal; make federation-acceptance-p6
-14 final-target-nuke: infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target
-15 baseline-rollback: repeat the complete p0-before baseline acceptance and teardown
-16 release-boundary: require empty Kind/target state and exact non-target Docker-network parity
+14 release-boundary: retain the reproduced secure-revoked five-cluster target and require exact non-target Docker-network parity
 EOF
 }
 
@@ -173,6 +171,25 @@ assert_clean_runtime_boundary() {
   [[ ! -e "${ROOT_DIR}/.demo/federation" ]] || fail 'clean-room boundary contains stale .demo/federation state'
 }
 
+assert_reproduced_target_boundary() {
+  local cluster
+  local owner
+  for cluster in "${FEDERATION_CLUSTERS[@]}"; do
+    federation_target_cluster_conforms "${cluster}" || \
+      fail "reproduced target cluster ${cluster} is absent or non-conforming"
+    federation_docker_network_exists "$(federation_cluster_network "${cluster}")" || \
+      fail "reproduced target network for ${cluster} is absent"
+  done
+  for owner in "${FEDERATION_P3_EDGE_OWNERS[@]}"; do
+    federation_docker_network_exists "$(federation_p3_edge_network "${owner}")" || \
+      fail "reproduced target edge network for ${owner} is absent"
+  done
+  [[ -d "${ROOT_DIR}/.demo/federation/runtime-git/worktree/.git" ]] || \
+    fail 'reproduced runtime Git worktree is absent'
+  [[ -d "${ROOT_DIR}/.demo/federation/evidence" ]] || \
+    fail 'reproduced secure-revoked evidence state is absent'
+}
+
 run_baseline_cycle() {
   local prefix="$1"
   run_step "${prefix}-acceptance-phase00" "${baseline_worktree}" make acceptance-phase00
@@ -196,13 +213,13 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mesh-loop-p7-clean-room.XXXXXX")"
 baseline_worktree="${tmp_dir}/baseline"
 snapshot_unrelated_networks | sort >"${tmp_dir}/pre-unrelated-networks"
 
-run_step initial-target-nuke "${ROOT_DIR}" "${NUKE_SCRIPT}" --confirm-exact-federation-target
+run_step prior-target-nuke "${ROOT_DIR}" "${NUKE_SCRIPT}" --confirm-exact-federation-target
 assert_clean_runtime_boundary
 
 run_step baseline-worktree-add "${ROOT_DIR}" git worktree add --detach "${baseline_worktree}" "${baseline_sha}"
 [[ "$(git -C "${baseline_worktree}" rev-parse HEAD)" == "${baseline_sha}" ]] || \
   fail 'detached baseline worktree did not resolve to the accepted P0 ref'
-run_baseline_cycle p0-before
+run_baseline_cycle baseline-rollback
 
 run_step p1-preflight "${ROOT_DIR}" make federation-preflight
 run_step p1-topology "${ROOT_DIR}" "${ROOT_DIR}/infra/bootstrap/federation/10-kind.sh"
@@ -247,10 +264,7 @@ run_step p5-g4-acceptance "${ROOT_DIR}" env P5_EXPECTATION=revoked P5_EVIDENCE_P
 run_step p6-portal "${ROOT_DIR}" make federation-portal
 run_step p6-acceptance "${ROOT_DIR}" make federation-acceptance-p6
 run_hook target-proof-complete p6
-
-run_step final-target-nuke "${ROOT_DIR}" "${NUKE_SCRIPT}" --confirm-exact-federation-target
-assert_clean_runtime_boundary
-run_baseline_cycle baseline-rollback
+assert_reproduced_target_boundary
 
 snapshot_unrelated_networks | sort >"${tmp_dir}/post-unrelated-networks"
 if ! cmp -s "${tmp_dir}/pre-unrelated-networks" "${tmp_dir}/post-unrelated-networks"; then
@@ -261,5 +275,6 @@ fi
   fail 'target source worktree changed during the clean-room release lifecycle'
 
 run_hook lifecycle-complete p7
-printf 'PASS P7 clean-room lifecycle: P0-P6 reproduced at %s, exact target state nuked, ambient baseline %s restored and re-proven, non-target inventory preserved\n' \
-  "${target_sha}" "${baseline_sha}"
+printf 'PASS P7 clean-room lifecycle: prior target state was exactly nuked; ambient baseline %s was restored and re-proven; P0-P6 reproduced at %s; secure-revoked five-cluster target retained; non-target inventory preserved\n' \
+  "${baseline_sha}" \
+  "${target_sha}"

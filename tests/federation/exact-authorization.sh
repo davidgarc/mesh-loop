@@ -43,16 +43,33 @@ normalized_fingerprint_file() {
   openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^[^=]*=//' | tr -d ':' | tr '[:lower:]' '[:upper:]'
 }
 
-assert_exact_two_roots() {
+expected_root_set_for_cluster() {
+  case "$1" in
+    b01-a) printf '%s\n' "${P5_EXPECTED_ROOT_SET_B01_A:-${expected_root_set}}" ;;
+    b01-b) printf '%s\n' "${P5_EXPECTED_ROOT_SET_B01_B:-${expected_root_set}}" ;;
+    b02-a) printf '%s\n' "${P5_EXPECTED_ROOT_SET_B02_A:-${expected_root_set}}" ;;
+    b02-b) printf '%s\n' "${P5_EXPECTED_ROOT_SET_B02_B:-${expected_root_set}}" ;;
+    *) fail "unknown root-set cluster $1" ;;
+  esac
+}
+
+assert_exact_roots() {
   local cluster="$1" namespace="$2" pod="$3" slug="$4"
   local bundle="${audit_dir}/${slug}-roots.pem"
+  local cluster_expected
+  local expected_count
   "${istioctl}" --context "kind-${cluster}" proxy-config secret "${pod}.${namespace}" -o json | \
     jq -r '.dynamicActiveSecrets[]? | select(.name == "ROOTCA") | .secret.validationContext.trustedCa.inlineBytes' | \
     base64 --decode >"${bundle}"
-  [[ "$(rg -c -- '-----BEGIN CERTIFICATE-----' "${bundle}")" == '2' ]] || fail "${cluster}/${namespace}/${pod} does not have exactly two roots"
+  cluster_expected="$(expected_root_set_for_cluster "${cluster}")"
+  [[ "${cluster_expected}" =~ ^([0-9A-F]{64}[[:space:]])*[0-9A-F]{64}[[:space:]]$ ]] || \
+    fail "${cluster} expected root set has an invalid fingerprint contract"
+  expected_count="$(wc -w <<<"${cluster_expected}" | tr -d ' ')"
+  [[ "$(rg -c -- '-----BEGIN CERTIFICATE-----' "${bundle}")" == "${expected_count}" ]] || \
+    fail "${cluster}/${namespace}/${pod} does not have exactly ${expected_count} roots"
   awk '/-----BEGIN CERTIFICATE-----/ {n += 1} n > 0 {print > (prefix n ".pem")}' prefix="${audit_dir}/${slug}-root-" "${bundle}"
   actual="$({ for cert in "${audit_dir}/${slug}"-root-*.pem; do normalized_fingerprint_file "${cert}"; done; } | sort -u | tr '\n' ' ')"
-  [[ "${actual}" == "${expected_root_set}" ]] || fail "${cluster}/${namespace}/${pod} root fingerprint set drifted"
+  [[ "${actual}" == "${cluster_expected}" ]] || fail "${cluster}/${namespace}/${pod} root fingerprint set drifted"
 }
 
 route_values() {
@@ -212,9 +229,9 @@ for source in b01-a b01-b; do
   assert_leaf_uri "${source}" checkout "${canonical}" "${principal}" "${source}-canonical"
   assert_leaf_uri "${source}" checkout "${sibling}" "${sibling_principal}" "${source}-sibling"
   assert_leaf_uri "${source}" checkout-wrong "${wrong}" "${wrong_principal}" "${source}-wrong"
-  assert_exact_two_roots "${source}" checkout "${canonical}" "${source}-canonical"
-  assert_exact_two_roots "${source}" checkout "${sibling}" "${source}-sibling"
-  assert_exact_two_roots "${source}" checkout-wrong "${wrong}" "${source}-wrong"
+  assert_exact_roots "${source}" checkout "${canonical}" "${source}-canonical"
+  assert_exact_roots "${source}" checkout "${sibling}" "${source}-sibling"
+  assert_exact_roots "${source}" checkout-wrong "${wrong}" "${source}-wrong"
   for owner in b02-a b02-b; do
     assert_route "${source}" checkout "${canonical}" pricing "${owner}"
     assert_route "${source}" checkout "${canonical}" negative "${owner}"
@@ -227,10 +244,10 @@ for owner in b02-a b02-b; do
   gateway="$(pod_for "${owner}" istio-system istio=eastwestgateway)"
   pricing="$(pod_for "${owner}" pricing app=pricing)"
   pricing_client="$(pod_for "${owner}" pricing app=pricing-client)"
-  assert_exact_two_roots "${owner}" pricing "${pricing}" "${owner}-pricing"
-  assert_exact_two_roots "${owner}" pricing "${pricing_client}" "${owner}-pricing-client"
-  assert_exact_two_roots "${owner}" pricing-negative "${dest}" "${owner}-negative"
-  assert_exact_two_roots "${owner}" istio-system "${gateway}" "${owner}-gateway"
+  assert_exact_roots "${owner}" pricing "${pricing}" "${owner}-pricing"
+  assert_exact_roots "${owner}" pricing "${pricing_client}" "${owner}-pricing-client"
+  assert_exact_roots "${owner}" pricing-negative "${dest}" "${owner}-negative"
+  assert_exact_roots "${owner}" istio-system "${gateway}" "${owner}-gateway"
   assert_gateway "${owner}" "${gateway}"
   converged='false'
   for attempt in $(seq 1 120); do

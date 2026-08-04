@@ -17,8 +17,10 @@ done
 
 rotation='infra/bootstrap/federation/60-rotation.sh'
 library='infra/bootstrap/federation/p7-rotation-lib.sh'
+matrix='tests/federation/p7-rotation-matrix.sh'
 bash -n "${rotation}" || fail 'rotation shell syntax failed'
 bash -n "${library}" || fail 'rotation library shell syntax failed'
+bash -n "${matrix}" || fail 'rotation matrix shell syntax failed'
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "${rotation}" "${library}" "${BASH_SOURCE[0]}" || fail 'shellcheck failed'
 fi
@@ -145,12 +147,22 @@ grep -Fq 'rotate_cluster b01-b b01-a-rotated b01-b-rotated all-new-b01-chains' \
   "${rotation}" || fail 'b01-b is not gated on b01-a completion'
 grep -Fq 'oldLeafMaxNotAfterEpoch' "${rotation}" ||
   fail 'old leaf lifetime is not a retirement gate'
+grep -Fq 'DEFAULT_WORKLOAD_CERT_TTL' "${rotation}" ||
+  fail 'bounded demo TTL issuance path is absent'
+grep -Fq 'max_epoch >= now + 20 * 60 * 60' "${rotation}" ||
+  fail 'normal certificate lifetime restoration is not proved'
+grep -Fq 'deployment/istio-eastwestgateway' "${rotation}" ||
+  fail 'gateway leaf rotation is absent'
+grep -Fq 'istio-system:istio=eastwestgateway:eastwestgateway' "${rotation}" ||
+  fail 'gateway leaf expiry and issuer proof is absent'
 grep -Fq 'FEDERATION_P7_MATRIX_HOOK' "${rotation}" ||
   fail 'mixed/post-removal matrix hook is absent'
 grep -Fq 'tests/federation/p7-rotation-matrix.sh' "${rotation}" ||
   fail 'matrix hook is not pinned to the exact tracked live-test path'
 grep -Fq 'emergency-relationship-revoked' "${rotation}" ||
   fail 'emergency relationship denial hook is absent'
+grep -Fq 'requires FEDERATION_P7_AUTHZ_EXPECTATION=grant' "${rotation}" ||
+  fail 'emergency proof does not require a deliberately stale grant'
 grep -Fq 'assert_key_custody' "${rotation}" || fail 'key-custody gate is absent'
 grep -Fq 'umask 077' "${rotation}" || fail 'private rotation state lacks a restrictive umask'
 if rg -n '50-p5-pricing-exact-allow|b02/root-key.pem|issuers/b02' "${rotation}" "${library}"; then
@@ -161,6 +173,15 @@ if rg -n 'kind-mgmt.*(apply|create|patch).*secret|worktree.*(root-key|ca-key)' \
   fail 'P7 can place private issuer material in mgmt or runtime Git'
 fi
 
-git diff --check -- "${rotation}" "${library}" "${BASH_SOURCE[0]}" ||
+for required in \
+  'overlap-old-leaves' 'mixed-chain-b01-a' 'all-new-b01-chains' \
+  'post-old-root-removal' 'rollback-restored' \
+  'emergency-relationship-revoked' 'emergency-relationship-recovered' \
+  'P5_EXPECTED_ROOT_SET_B01_A' 'P5_EXPECTED_ROOT_SET_B02_A' \
+  '16 paths failed closed before B02 applications'; do
+  grep -Fq "${required}" "${matrix}" || fail "live rotation matrix omits ${required}"
+done
+
+git diff --check -- "${rotation}" "${library}" "${matrix}" "${BASH_SOURCE[0]}" ||
   fail 'P7 patch has whitespace errors'
-printf 'PASS P7 rotation static: B01-only old/new overlap; ordered cluster issuers; lifetime-gated retirement; exact emergency revoke/recovery paths; idempotent guards; no authorization or private-key widening\n'
+printf 'PASS P7 rotation static: B01-only old/new overlap; bounded real-TTL rehearsal; workload and gateway leaf rotation; lifetime-gated retirement; exact seven-stage live matrix; stale-grant emergency revoke/recovery; idempotent guards; no authorization or private-key widening\n'

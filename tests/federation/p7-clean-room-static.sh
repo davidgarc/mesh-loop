@@ -63,20 +63,23 @@ for required in \
   'P5_EXPECTATION=grant' \
   'P5_EXPECTATION=revoked' \
   'make federation-acceptance-p6' \
-  'baseline-rollback'; do
+  'baseline-rollback' \
+  'retain the reproduced secure-revoked five-cluster target'; do
   grep -Fq "${required}" <<<"${lifecycle_plan}" || fail "lifecycle plan omits ${required}"
 done
 
-[[ "$(grep -Fc 'nuke.sh --confirm-exact-federation-target' <<<"${lifecycle_plan}")" == '2' ]] || \
-  fail 'lifecycle plan must nuke exact target state before and after reproduction'
+[[ "$(grep -Fc 'nuke.sh --confirm-exact-federation-target' <<<"${lifecycle_plan}")" == '1' ]] || \
+  fail 'lifecycle plan must nuke the prior exact target once before reproduction'
 grep -Fq 'old local runtime Git worktree survived the initial exact nuke' "${lifecycle}" || \
   fail 'lifecycle does not prove old runtime Git worktree removal'
 grep -Fq 'management bootstrap did not create a fresh local runtime Git worktree' "${lifecycle}" || \
   fail 'lifecycle does not prove clean-room runtime Git bootstrap'
 grep -Fq 'P7_LIFECYCLE_HOOK must be an absolute path' "${lifecycle}" || \
   fail 'lifecycle hook path is not guarded'
+grep -Fq 'assert_reproduced_target_boundary' "${lifecycle}" || \
+  fail 'lifecycle does not retain and validate the reproduced target'
 if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' "${lifecycle}"; then
   fail 'lifecycle must not evaluate hook-provided shell text'
 fi
 
-printf 'PASS P7 clean-room static: exact target nuke boundary, P0-P6 reproduction, runtime Git clean bootstrap, hook contract, and baseline rollback are source-validated\n'
+printf 'PASS P7 clean-room static: exact prior-target nuke, ambient baseline rollback, P0-P6 reproduction, retained secure-revoked target, runtime Git clean bootstrap, and hook contract are source-validated\n'

@@ -16,6 +16,13 @@ LOG_DIR := .logs
 	federation-p5-g0 federation-p5-g1 federation-p5-g2 federation-p5-g3 federation-p5-g4 \
 	federation-p5-rollback federation-acceptance-p3 federation-acceptance-p4 \
 	federation-acceptance-p5 federation-portal federation-acceptance-p6 \
+	federation-p7-static federation-p7-rotation-shorten-ttl \
+	federation-p7-rotation-prepare federation-p7-rotation-overlap \
+	federation-p7-rotation-b01-a federation-p7-rotation-b01-b \
+	federation-p7-rotation-retire federation-p7-rotation-restore-ttl \
+	federation-p7-rotation-rollback federation-p7-emergency-revoke \
+	federation-p7-emergency-recover federation-p7-upgrade-plan \
+	federation-p7-clean-room-plan federation-acceptance-p7 \
 	federation-down federation-nuke
 
 define not_implemented
@@ -177,11 +184,55 @@ federation-acceptance-p6: ## Drive and prove the revision-bound portal sequence;
 	@tests/federation/p6-static.sh
 	@tests/federation/portal-guided.sh
 
+federation-p7-static: ## Validate P7 rotation, upgrade-plan, and clean-room lifecycle source.
+	@tests/federation/p7-rotation-static.sh
+	@tests/federation/p7-upgrade-static.sh
+	@tests/federation/p7-clean-room-static.sh
+
+federation-p7-rotation-shorten-ttl: ## Reissue B01 leaves with a bounded Kind-only rehearsal TTL.
+	@infra/bootstrap/federation/60-rotation.sh shorten-demo-ttl "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-prepare: ## Generate the B01-only root/issuer rotation state and expiry record.
+	@infra/bootstrap/federation/60-rotation.sh prepare "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-overlap: ## Reconcile B01 old/new public-root overlap and run its live matrix.
+	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh overlap "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-b01-a: ## Rotate B01-A issuer/leaves first and run the mixed-chain matrix.
+	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh rotate-b01-a "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-b01-b: ## Rotate B01-B issuer/leaves second and run the all-new-chain matrix.
+	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh rotate-b01-b "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-retire: ## Remove the old B01 root only after the recorded leaf-expiry gate.
+	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh retire-old "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-restore-ttl: ## Restore normal B01 issuance and prove long-lived new-root leaves.
+	@infra/bootstrap/federation/60-rotation.sh restore-demo-ttl "$(P7_ROTATION_ID)"
+
+federation-p7-rotation-rollback: ## Restore the exact old B01 issuer/root state and prove its matrix.
+	@FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh rollback "$(P7_ROTATION_ID)"
+
+federation-p7-emergency-revoke: ## With a stale grant, remove bilateral roots and import/export intent.
+	@FEDERATION_P7_AUTHZ_EXPECTATION=grant FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh emergency-revoke "$(P7_ROTATION_ID)"
+
+federation-p7-emergency-recover: ## Recover the exact pre-incident relationship and prove the stale grant.
+	@FEDERATION_P7_AUTHZ_EXPECTATION=grant FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh emergency-recover "$(P7_ROTATION_ID)"
+
+federation-p7-upgrade-plan: ## Validate and print the inert supported-version canary plan.
+	@infra/bootstrap/federation/61-upgrade.sh plan
+
+federation-p7-clean-room-plan: ## Print the exact nuke, baseline rollback, and P0-P6 reproduction plan.
+	@tests/federation/p7-clean-room.sh --plan
+
+federation-acceptance-p7: federation-p7-static ## Execute the confirmed clean-room lifecycle and retain the reproduced target.
+	@P7_TARGET_SHA="$(P7_TARGET_SHA)" P7_RUN_ID="$(P7_RUN_ID)" tests/federation/p7-clean-room.sh --confirm-clean-room-release
+
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
 
 federation-nuke: ## Remove only federation target runtime state; preserve the ambient baseline.
-	$(call run_logged,infra/bootstrap/federation/down.sh)
+	$(call run_logged,infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target)
 
 demo-zero-trust: ## Run the zero-trust access-flow demo.
 	$(call run_logged,bash demos/zero-trust.sh)

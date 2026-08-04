@@ -19,11 +19,11 @@ P7_PRIVATE_PEM_PATTERN="-----BEGIN ([A-Z]+ )?${P7_PRIVATE_MARKER}-----"
 action="${1:-}"
 operation_id="${2:-}"
 case "${action}" in
-  prepare | overlap | rotate-b01-a | rotate-b01-b | retire-old | rollback | \
+  shorten-demo-ttl | restore-demo-ttl | prepare | overlap | rotate-b01-a | rotate-b01-b | retire-old | rollback | \
     emergency-revoke | emergency-recover) ;;
   *)
     federation_die \
-      'usage: 60-rotation.sh prepare|overlap|rotate-b01-a|rotate-b01-b|retire-old|rollback|emergency-revoke|emergency-recover ID'
+      'usage: 60-rotation.sh shorten-demo-ttl|restore-demo-ttl|prepare|overlap|rotate-b01-a|rotate-b01-b|retire-old|rollback|emergency-revoke|emergency-recover ID'
     ;;
 esac
 p7_require_id "${operation_id}" || federation_die 'invalid P7 operation ID'
@@ -41,6 +41,7 @@ state_dir="$(federation_state_dir)"
 pki_dir="${state_dir}/pki"
 rotation_dir="${pki_dir}/rotations/b01/${operation_id}"
 emergency_dir="${state_dir}/p7/emergency/${operation_id}"
+ttl_dir="${state_dir}/p7/rehearsal-ttl/${operation_id}"
 worktree="$(federation_gitops_worktree)"
 istioctl="$(federation_istioctl)"
 pf_log=''
@@ -173,30 +174,34 @@ generate_intermediate() {
 extract_leaf_certificate() {
   local cluster="$1"
   local namespace="$2"
-  local label="$3"
+  local selector="$3"
   local destination="$4"
   local pod
   local chain
-  pod="$(kubectl --context "kind-${cluster}" -n "${namespace}" get pod -l "app=${label}" \
+  pod="$(kubectl --context "kind-${cluster}" -n "${namespace}" get pod -l "${selector}" \
     -o jsonpath='{.items[0].metadata.name}')"
   chain="$("${istioctl}" --context "kind-${cluster}" proxy-config secret \
     "${pod}.${namespace}" -o json | jq -r \
     '.dynamicActiveSecrets[]? | select(.name == "default") | .secret.tlsCertificate.certificateChain.inlineBytes' | \
     base64 --decode)"
   [[ -n "${chain}" && "${chain}" != *'PRIVATE KEY'* ]] ||
-    federation_die "${cluster}/${namespace}/${label} public leaf chain is absent or unsafe"
+    federation_die "${cluster}/${namespace}/${selector} public leaf chain is absent or unsafe"
   printf '%s\n' "${chain}" >"${destination}"
   chmod 0600 "${destination}"
   openssl x509 -in "${destination}" -noout >/dev/null ||
-    federation_die "${cluster}/${namespace}/${label} leaf certificate is invalid"
+    federation_die "${cluster}/${namespace}/${selector} leaf certificate is invalid"
 }
 
 prepare_rotation() {
   local cluster
+  local destination
   local leaf
   local max_epoch=0
   local epoch
   local intermediates
+  local namespace
+  local selector
+  local slug
   local source_revision
   local runtime_revision
   assert_base_pki
@@ -229,12 +234,13 @@ prepare_rotation() {
     openssl verify -CAfile "${new_b01_root}" \
       "${rotation_dir}/issuers/${cluster}/ca-cert.pem" >/dev/null ||
       federation_die "new ${cluster} issuer does not verify to the new B01 root"
-    for leaf in checkout:checkout checkout:checkout-client \
-      checkout:checkout-sibling-client checkout-wrong:checkout-wrong-client; do
-      namespace="${leaf%%:*}"
-      label="${leaf##*:}"
-      destination="${rotation_dir}/old-leaves/${cluster}-${label}.pem"
-      extract_leaf_certificate "${cluster}" "${namespace}" "${label}" "${destination}"
+    for leaf in checkout:app=checkout:checkout checkout:app=checkout-client:checkout-client \
+      checkout:app=checkout-sibling-client:checkout-sibling-client \
+      checkout-wrong:app=checkout-wrong-client:checkout-wrong-client \
+      istio-system:istio=eastwestgateway:eastwestgateway; do
+      IFS=: read -r namespace selector slug <<<"${leaf}"
+      destination="${rotation_dir}/old-leaves/${cluster}-${slug}.pem"
+      extract_leaf_certificate "${cluster}" "${namespace}" "${selector}" "${destination}"
       epoch="$(p7_certificate_not_after_epoch "${destination}")"
       ((epoch <= max_epoch)) || max_epoch="${epoch}"
     done
@@ -443,12 +449,271 @@ restart_b01_workloads() {
   done
   kubectl --context "${context}" -n checkout-wrong rollout restart \
     deployment/checkout-wrong-client >/dev/null
+  kubectl --context "${context}" -n istio-system rollout restart \
+    deployment/istio-eastwestgateway >/dev/null
   for deployment in checkout checkout-client checkout-sibling-client; do
     kubectl --context "${context}" -n checkout rollout status "deployment/${deployment}" \
       --timeout=240s >/dev/null
   done
   kubectl --context "${context}" -n checkout-wrong rollout status \
     deployment/checkout-wrong-client --timeout=240s >/dev/null
+  kubectl --context "${context}" -n istio-system rollout status \
+    deployment/istio-eastwestgateway --timeout=240s >/dev/null
+}
+
+assert_ttl_path() {
+  case "$1" in
+    "${state_dir}/p7/rehearsal-ttl/${operation_id}" | \
+      "${state_dir}/p7/rehearsal-ttl/${operation_id}"/*) return 0 ;;
+    *) federation_die "unsafe rehearsal-TTL state path: $1" ;;
+  esac
+}
+
+cluster_leaf_max_not_after_epoch() {
+  local cluster="$1"
+  local audit
+  local leaf
+  local namespace
+  local selector
+  local slug
+  local epoch
+  local max_epoch=0
+  audit="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-p7-ttl-leaf.XXXXXX")"
+  for leaf in checkout:app=checkout:checkout checkout:app=checkout-client:checkout-client \
+    checkout:app=checkout-sibling-client:checkout-sibling-client \
+    checkout-wrong:app=checkout-wrong-client:checkout-wrong-client \
+    istio-system:istio=eastwestgateway:eastwestgateway; do
+    IFS=: read -r namespace selector slug <<<"${leaf}"
+    extract_leaf_certificate "${cluster}" "${namespace}" "${selector}" "${audit}"
+    epoch="$(p7_certificate_not_after_epoch "${audit}")"
+    ((epoch <= max_epoch)) || max_epoch="${epoch}"
+  done
+  rm -f -- "${audit}"
+  printf '%s\n' "${max_epoch}"
+}
+
+b01_proxy_deployments() {
+  printf '%s\n' \
+    checkout/checkout \
+    checkout/checkout-client \
+    checkout/checkout-sibling-client \
+    checkout-wrong/checkout-wrong-client \
+    istio-system/istio-eastwestgateway
+}
+
+b01_proxy_selector() {
+  case "$1/$2" in
+    checkout/checkout) printf '%s\n' app=checkout ;;
+    checkout/checkout-client) printf '%s\n' app=checkout-client ;;
+    checkout/checkout-sibling-client) printf '%s\n' app=checkout-sibling-client ;;
+    checkout-wrong/checkout-wrong-client) printf '%s\n' app=checkout-wrong-client ;;
+    istio-system/istio-eastwestgateway) printf '%s\n' istio=eastwestgateway ;;
+    *) federation_die "unknown B01 proxy deployment $1/$2" ;;
+  esac
+}
+
+patch_proxy_secret_ttl() {
+  local cluster="$1"
+  local namespace="$2"
+  local deployment="$3"
+  local ttl="$4"
+  local current
+  local rendered
+  local patch
+  current="$(kubectl --context "kind-${cluster}" -n "${namespace}" get deployment "${deployment}" \
+    -o json | jq -r '.spec.template.metadata.annotations["proxy.istio.io/config"] // "{}"')"
+  jq -e 'type == "object"' >/dev/null <<<"${current}" || \
+    federation_die "${cluster}/${namespace}/${deployment} proxy config annotation is not JSON"
+  rendered="$(jq -c --arg ttl "${ttl}" \
+    '.proxyMetadata = ((.proxyMetadata // {}) + {"SECRET_TTL":$ttl})' <<<"${current}")"
+  patch="$(jq -nc --arg value "${rendered}" \
+    '{spec:{template:{metadata:{annotations:{"proxy.istio.io/config":$value}}}}}')"
+  kubectl --context "kind-${cluster}" -n "${namespace}" patch deployment "${deployment}" \
+    --type=merge -p "${patch}" >/dev/null
+}
+
+restore_proxy_annotation() {
+  local cluster="$1"
+  local namespace="$2"
+  local deployment="$3"
+  local original_json="$4"
+  local patch
+  patch="$(jq -nc --argjson value "${original_json}" \
+    '{spec:{template:{metadata:{annotations:{"proxy.istio.io/config":$value}}}}}')"
+  kubectl --context "kind-${cluster}" -n "${namespace}" patch deployment "${deployment}" \
+    --type=merge -p "${patch}" >/dev/null
+}
+
+assert_cluster_proxy_ttl() {
+  local cluster="$1"
+  local expected="$2"
+  local nsdep
+  local namespace
+  local deployment
+  local selector
+  local value
+  local xds
+  for nsdep in $(b01_proxy_deployments); do
+    namespace="${nsdep%/*}"
+    deployment="${nsdep#*/}"
+    selector="$(b01_proxy_selector "${namespace}" "${deployment}")"
+    value="$(kubectl --context "kind-${cluster}" -n "${namespace}" get pod \
+      -l "${selector}" \
+      -o json | jq -r '[.items[0] | (((.spec.initContainers // []) + (.spec.containers // []))[]) | select(.name == "istio-proxy") | .env[]? | select(.name == "SECRET_TTL") | .value] | first // ""')"
+    xds="$(kubectl --context "kind-${cluster}" -n "${namespace}" get pod \
+      -l "${selector}" \
+      -o json | jq -r '[.items[0] | (((.spec.initContainers // []) + (.spec.containers // []))[]) | select(.name == "istio-proxy") | .env[]? | select(.name == "PROXY_CONFIG_XDS_AGENT") | .value] | first // ""')"
+    [[ "${value}" == "${expected}" ]] || \
+      federation_die "${cluster}/${namespace}/${deployment} proxy SECRET_TTL is ${value:-absent}, expected ${expected:-absent}"
+    [[ "${xds}" == true ]] || \
+      federation_die "${cluster}/${namespace}/${deployment} lost PROXY_CONFIG_XDS_AGENT=true"
+  done
+}
+
+shorten_demo_ttl() {
+  local ttl="${FEDERATION_P7_REHEARSAL_TTL:-10m}"
+  local ttl_minutes
+  local ttl_seconds
+  local now
+  local max_epoch
+  local cluster
+  local current
+  local current_max
+  local nsdep
+  local namespace
+  local deployment
+  local annotation
+  local status_file="${ttl_dir}/status"
+  local annotations_file="${ttl_dir}/proxy-annotations.jsonl"
+  [[ "${ttl}" =~ ^([5-9]|1[0-5])m$ ]] || \
+    federation_die 'FEDERATION_P7_REHEARSAL_TTL must be 5m through 15m'
+  ttl_minutes="${ttl%m}"
+  ttl_seconds="$((ttl_minutes * 60))"
+  if [[ -s "${status_file}" ]]; then
+    [[ "$(<"${status_file}")" == shortened ]] || \
+      federation_die 'rehearsal TTL was already restored; use a new operation ID'
+    federation_log "P7 rehearsal TTL ${operation_id} is already shortened"
+    return
+  fi
+  [[ ! -e "${ttl_dir}" ]] || federation_die 'partial rehearsal-TTL state exists; preserve it and use a new ID'
+  mkdir -p "${ttl_dir}"
+  chmod 0700 "${state_dir}/p7" "${state_dir}/p7/rehearsal-ttl" "${ttl_dir}"
+  assert_ttl_path "${status_file}"
+  : >"${annotations_file}"
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    for nsdep in $(b01_proxy_deployments); do
+      namespace="${nsdep%/*}"
+      deployment="${nsdep#*/}"
+      annotation="$(kubectl --context "kind-${cluster}" -n "${namespace}" get deployment "${deployment}" \
+        -o json | jq -c '.spec.template.metadata.annotations["proxy.istio.io/config"] // null')"
+      jq -nc --arg cluster "${cluster}" --arg namespace "${namespace}" \
+        --arg deployment "${deployment}" --argjson annotation "${annotation}" \
+        '{cluster:$cluster,namespace:$namespace,deployment:$deployment,annotation:$annotation}' \
+        >>"${annotations_file}"
+    done
+  done
+  [[ "$(wc -l <"${annotations_file}" | tr -d ' ')" == 10 ]] || \
+    federation_die 'did not capture the exact ten B01 proxy annotation baselines'
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    current="$(kubectl --context "kind-${cluster}" -n istio-system get deployment istiod -o json | \
+      jq -r '[.spec.template.spec.containers[] | select(.name == "discovery") | .env[]? | select(.name == "DEFAULT_WORKLOAD_CERT_TTL") | .value] | first // ""')"
+    current_max="$(kubectl --context "kind-${cluster}" -n istio-system get deployment istiod -o json | \
+      jq -r '[.spec.template.spec.containers[] | select(.name == "discovery") | .env[]? | select(.name == "MAX_WORKLOAD_CERT_TTL") | .value] | first // ""')"
+    [[ -z "${current}" && -z "${current_max}" ]] || \
+      federation_die "${cluster} already has an unmanaged workload-certificate TTL ${current:-default-absent}/${current_max:-max-absent}"
+    kubectl --context "kind-${cluster}" -n istio-system set env deployment/istiod \
+      "DEFAULT_WORKLOAD_CERT_TTL=${ttl}" "MAX_WORKLOAD_CERT_TTL=${ttl}" >/dev/null
+    kubectl --context "kind-${cluster}" -n istio-system rollout status deployment/istiod \
+      --timeout=240s >/dev/null
+    for nsdep in $(b01_proxy_deployments); do
+      namespace="${nsdep%/*}"
+      deployment="${nsdep#*/}"
+      patch_proxy_secret_ttl "${cluster}" "${namespace}" "${deployment}" "${ttl}"
+    done
+    restart_b01_workloads "${cluster}"
+    assert_cluster_proxy_ttl "${cluster}" "${ttl}"
+    now="$(date +%s)"
+    max_epoch="$(cluster_leaf_max_not_after_epoch "${cluster}")"
+    ((max_epoch > now + 120 && max_epoch <= now + ttl_seconds + 180)) || \
+      federation_die "${cluster} active leaves do not reflect bounded rehearsal TTL ${ttl}"
+    printf '%s %s\n' "${cluster}" "${max_epoch}" >>"${ttl_dir}/short-leaf-maxima"
+  done
+  printf '%s\n' "${ttl}" >"${ttl_dir}/ttl"
+  printf '%s\n' shortened >"${status_file}"
+  chmod 0600 "${annotations_file}" "${ttl_dir}/short-leaf-maxima" "${ttl_dir}/ttl" "${status_file}"
+  federation_log "P7 Kind-only rehearsal TTL ${ttl} is effective on all active B01 workload and gateway leaves"
+}
+
+restore_demo_ttl() {
+  local status_file="${ttl_dir}/status"
+  local cluster
+  local current
+  local current_max
+  local now
+  local max_epoch
+  local stage
+  local expected_root
+  local expected_issuer
+  local nsdep
+  local namespace
+  local deployment
+  local original
+  local annotations_file="${ttl_dir}/proxy-annotations.jsonl"
+  [[ -s "${status_file}" && -s "${ttl_dir}/ttl" && -s "${annotations_file}" ]] || \
+    federation_die 'rehearsal-TTL state is absent; shorten it first'
+  if [[ "$(<"${status_file}")" == restored ]]; then
+    federation_log "P7 rehearsal TTL ${operation_id} is already restored"
+    return
+  fi
+  [[ "$(<"${status_file}")" == shortened ]] || federation_die 'rehearsal-TTL state is invalid'
+  stage="$(rotation_stage)"
+  case "${stage}" in
+    retired)
+      expected_root="${new_b01_root}"
+      ;;
+    rolled-back)
+      expected_root="${old_b01_root}"
+      ;;
+    *) federation_die "restore-demo-ttl requires retired or rolled-back rotation, found ${stage}" ;;
+  esac
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    current="$(kubectl --context "kind-${cluster}" -n istio-system get deployment istiod -o json | \
+      jq -r '[.spec.template.spec.containers[] | select(.name == "discovery") | .env[]? | select(.name == "DEFAULT_WORKLOAD_CERT_TTL") | .value] | first // ""')"
+    current_max="$(kubectl --context "kind-${cluster}" -n istio-system get deployment istiod -o json | \
+      jq -r '[.spec.template.spec.containers[] | select(.name == "discovery") | .env[]? | select(.name == "MAX_WORKLOAD_CERT_TTL") | .value] | first // ""')"
+    [[ "${current}" == "$(<"${ttl_dir}/ttl")" && "${current_max}" == "$(<"${ttl_dir}/ttl")" ]] || \
+      federation_die "${cluster} rehearsal TTL drifted to ${current:-absent}/${current_max:-absent}"
+    kubectl --context "kind-${cluster}" -n istio-system set env deployment/istiod \
+      DEFAULT_WORKLOAD_CERT_TTL- MAX_WORKLOAD_CERT_TTL- >/dev/null
+    kubectl --context "kind-${cluster}" -n istio-system rollout status deployment/istiod \
+      --timeout=240s >/dev/null
+    for nsdep in $(b01_proxy_deployments); do
+      namespace="${nsdep%/*}"
+      deployment="${nsdep#*/}"
+      original="$(jq -c --arg cluster "${cluster}" --arg namespace "${namespace}" \
+        --arg deployment "${deployment}" \
+        'select(.cluster == $cluster and .namespace == $namespace and .deployment == $deployment) | .annotation' \
+        "${annotations_file}")"
+      [[ -n "${original}" ]] || \
+        federation_die "missing proxy annotation baseline for ${cluster}/${namespace}/${deployment}"
+      restore_proxy_annotation "${cluster}" "${namespace}" "${deployment}" "${original}"
+    done
+    restart_b01_workloads "${cluster}"
+    assert_cluster_proxy_ttl "${cluster}" ''
+    if [[ "${stage}" == retired ]]; then
+      expected_issuer="${rotation_dir}/issuers/${cluster}/ca-cert.pem"
+    else
+      expected_issuer="${pki_dir}/b01/${cluster}/ca-cert.pem"
+    fi
+    assert_cluster_leaf_root "${cluster}" "${expected_root}" "${expected_issuer}"
+    now="$(date +%s)"
+    max_epoch="$(cluster_leaf_max_not_after_epoch "${cluster}")"
+    ((max_epoch >= now + 20 * 60 * 60)) || \
+      federation_die "${cluster} did not return to the normal long-lived issuance policy"
+  done
+  printf '%s\n' restored >"${status_file}"
+  chmod 0600 "${status_file}"
+  federation_log 'P7 rehearsal TTL removed; all B01 workload and gateway leaves are long-lived and rooted in the final accepted CA'
 }
 
 assert_cluster_leaf_root() {
@@ -458,13 +723,15 @@ assert_cluster_leaf_root() {
   local leaf
   local namespace
   local label
+  local selector
   local audit
   audit="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-p7-leaf.XXXXXX")"
-  for leaf in checkout:checkout checkout:checkout-client \
-    checkout:checkout-sibling-client checkout-wrong:checkout-wrong-client; do
-    namespace="${leaf%%:*}"
-    label="${leaf##*:}"
-    extract_leaf_certificate "${cluster}" "${namespace}" "${label}" "${audit}"
+  for leaf in checkout:app=checkout:checkout checkout:app=checkout-client:checkout-client \
+    checkout:app=checkout-sibling-client:checkout-sibling-client \
+    checkout-wrong:app=checkout-wrong-client:checkout-wrong-client \
+    istio-system:istio=eastwestgateway:eastwestgateway; do
+    IFS=: read -r namespace selector label <<<"${leaf}"
+    extract_leaf_certificate "${cluster}" "${namespace}" "${selector}" "${audit}"
     openssl verify -CAfile "${root}" -untrusted "${issuer}" "${audit}" >/dev/null ||
       federation_die "${cluster}/${label} active leaf does not verify to the expected root"
   done
@@ -590,6 +857,9 @@ emergency_revoke() {
   local cluster
   local path
   local revision
+  require_rotation_state retired
+  [[ "${FEDERATION_P7_AUTHZ_EXPECTATION:-}" == grant ]] || \
+    federation_die 'emergency relationship proof requires FEDERATION_P7_AUTHZ_EXPECTATION=grant'
   if [[ ! -e "${emergency_dir}" ]]; then
     mkdir -p "${emergency_dir}"
     chmod 0700 "${state_dir}/p7" "${state_dir}/p7/emergency" "${emergency_dir}"
@@ -602,6 +872,15 @@ emergency_revoke() {
   assert_emergency_path "${status_file}"
   [[ "$(<"${status_file}")" == prepared || "$(<"${status_file}")" == revoked ]] ||
     federation_die 'emergency incident is not in a revocable state'
+  if [[ "$(<"${status_file}")" == revoked ]]; then
+    [[ -s "${emergency_dir}/revoke-revision" ]] || federation_die 'emergency revoke revision is absent'
+    revision="$(<"${emergency_dir}/revoke-revision")"
+    [[ "$(federation_gitops_current_revision)" == "${revision}" ]] || \
+      federation_die 'runtime Git moved after emergency revoke; refusing ambiguous replay'
+    run_matrix_hook emergency-relationship-revoked "${revision}"
+    federation_log "P7 emergency relationship ${operation_id} is already revoked"
+    return
+  fi
   for cluster in "${P7_B01_CLUSTERS[@]}"; do
     path="clusters/${cluster}/10-p4-mesh-config.yaml"
     p7_remove_foreign_bindings "${worktree}/${path}" "${P7_B02_TRUST_DOMAIN}" ||
@@ -634,10 +913,22 @@ emergency_recover() {
   local base_revision
   local path
   local revision
+  require_rotation_state retired
+  [[ "${FEDERATION_P7_AUTHZ_EXPECTATION:-}" == grant ]] || \
+    federation_die 'emergency relationship recovery requires FEDERATION_P7_AUTHZ_EXPECTATION=grant'
   [[ -s "${status_file}" && -s "${base_file}" ]] ||
     federation_die 'emergency incident state is absent; revoke first'
   [[ "$(<"${status_file}")" == revoked || "$(<"${status_file}")" == recovered ]] ||
     federation_die 'emergency incident is not recoverable'
+  if [[ "$(<"${status_file}")" == recovered ]]; then
+    [[ -s "${emergency_dir}/recovery-revision" ]] || federation_die 'emergency recovery revision is absent'
+    revision="$(<"${emergency_dir}/recovery-revision")"
+    [[ "$(federation_gitops_current_revision)" == "${revision}" ]] || \
+      federation_die 'runtime Git moved after emergency recovery; refusing ambiguous replay'
+    run_matrix_hook emergency-relationship-recovered "${revision}"
+    federation_log "P7 emergency relationship ${operation_id} is already recovered"
+    return
+  fi
   base_revision="$(<"${base_file}")"
   [[ "${base_revision}" =~ ^[0-9a-f]{40}$ ]] || federation_die 'emergency base revision is invalid'
   while IFS= read -r path; do
@@ -653,6 +944,8 @@ emergency_recover() {
 }
 
 case "${action}" in
+  shorten-demo-ttl) shorten_demo_ttl ;;
+  restore-demo-ttl) restore_demo_ttl ;;
   prepare) prepare_rotation ;;
   overlap) apply_overlap ;;
   rotate-b01-a)
