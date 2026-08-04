@@ -14,7 +14,7 @@ fail() { printf 'FAIL federation evidence validator: %s\n' "$*" >&2; exit 1; }
   printf 'usage: P7_TARGET_SHA=<40-hex> P7_RUN_ID=<id> tests/federation/validate-evidence.sh --live\n' >&2
   exit 2
 }
-for command_name in awk cat docker git grep helm jq kind kubectl openssl rg sed shasum sort tr wc yq; do
+for command_name in awk cat curl docker git grep helm jq kind kubectl mktemp mv openssl rg rm sed shasum sort tr wc yq; do
   federation_require_cmd "${command_name}"
 done
 
@@ -26,10 +26,30 @@ p5_sequence="${evidence_dir}/p5-gitops-sequence.tsv"
 p6_state="${evidence_dir}/p6-effective-state.json"
 p6_probes="${evidence_dir}/p6-guided-probes.json"
 report="${evidence_dir}/validator.json"
+report_pending="${evidence_dir}/validator.pending.json"
+report_final_tmp="${evidence_dir}/validator.final.tmp"
 live_matrix_log="${evidence_dir}/validator-live-matrix.log"
 assertions=0
 cluster_records='[]'
 root_records='[]'
+validator_git_pf_log=''
+validator_git_pf_pid=''
+
+cleanup() {
+  local status=$?
+  set +e
+  if [[ -n "${validator_git_pf_pid}" ]]; then
+    kill "${validator_git_pf_pid}" >/dev/null 2>&1 || true
+    wait "${validator_git_pf_pid}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${validator_git_pf_log}" ]]; then
+    case "${validator_git_pf_log}" in
+      "${TMPDIR:-/tmp}"/mesh-loop-p7-validator-git.*) rm -f -- "${validator_git_pf_log}" ;;
+    esac
+  fi
+  rm -f -- "${report_pending}" "${report_final_tmp}"
+  exit "${status}"
+}
 
 pass_assertion() { assertions=$((assertions + 1)); }
 require_file() {
@@ -39,6 +59,8 @@ require_file() {
 
 [[ "${target_sha}" =~ ^[0-9a-f]{40}$ ]] || fail 'P7_TARGET_SHA is not a full immutable Git SHA'
 [[ "${run_id}" =~ ^[0-9]{8}T[0-9]{6}Z-p7-[a-z0-9-]+$ ]] || fail 'P7_RUN_ID is not an immutable P7 run ID'
+trap cleanup EXIT
+[[ ! -e "${report}" ]] || fail 'immutable validator report already exists for this run ID'
 [[ "$(git rev-parse HEAD)" == "${target_sha}" ]] || fail 'checked-out source does not equal the clean-room target SHA'
 pass_assertion
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || fail 'source worktree is not completely clean'
@@ -55,6 +77,7 @@ jq -e --arg run "${run_id}" --arg target "${target_sha}" '
   .preUnrelatedNetworks == .postUnrelatedNetworks and
   ([.artifacts[].name] | sort) == ["p5-gitops-sequence.tsv","p6-effective-state.json","p6-guided-probes.json"] and
   ([.artifacts[].sha256 | select(test("^[0-9a-f]{64}$"))] | length) == 3 and
+  (.bootstrapRuntimeRevision | test("^[0-9a-f]{40}$")) and
   (.runtimeRevision | test("^[0-9a-f]{40}$"))' "${lifecycle}" >/dev/null || \
   fail 'clean-room lifecycle manifest is incomplete or inconsistent'
 pass_assertion
@@ -118,6 +141,20 @@ done
 runtime_revision="$(federation_gitops_current_revision)"
 [[ "${runtime_revision}" == "$(jq -r '.runtimeRevision' "${lifecycle}")" ]] || \
   fail 'live runtime Git revision differs from the clean-room manifest'
+pass_assertion
+validator_git_pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-p7-validator-git.XXXXXX")"
+validator_git_pf_pid="$(federation_gitops_start_port_forward "${validator_git_pf_log}")"
+federation_gitops_wait_for_gitea || fail 'target runtime Git did not become reachable for evidence validation'
+remote_revision_before="$(federation_gitops_remote_revision || true)"
+[[ "${remote_revision_before}" == "${runtime_revision}" ]] || \
+  fail 'remote runtime Git differs from the clean-room terminal revision before validation'
+pass_assertion
+bootstrap_runtime_revision="$(jq -r '.bootstrapRuntimeRevision' "${lifecycle}")"
+[[ "${bootstrap_runtime_revision}" != "${runtime_revision}" ]] || \
+  fail 'clean-room runtime Git did not advance beyond bootstrap'
+git -C "$(federation_gitops_worktree)" merge-base --is-ancestor \
+  "${bootstrap_runtime_revision}" "${runtime_revision}" || \
+  fail 'final runtime Git revision does not descend from bootstrap'
 pass_assertion
 federation_gitops_assert_revision "${runtime_revision}" || fail 'four Argo Applications are not healthy at the final runtime revision'
 pass_assertion
@@ -319,19 +356,44 @@ cat "${live_matrix_log}"
 pass_assertion
 pass_assertion
 
+report_assertion_count=$((assertions + 3))
 jq -n --arg schemaVersion 'mesh-loop.federation.validator/v2' \
   --arg runId "${run_id}" --arg targetSha "${target_sha}" \
+  --arg bootstrapRuntimeRevision "${bootstrap_runtime_revision}" \
   --arg runtimeRevision "${runtime_revision}" \
+  --arg remoteRevisionBefore "${remote_revision_before}" \
+  --arg remoteRevisionAfter "${runtime_revision}" \
   --arg liveMatrixLogSha256 "$(shasum -a 256 "${live_matrix_log}" | awk '{print $1}')" \
-  --argjson assertionCount "${assertions}" --argjson clusters "${cluster_records}" \
+  --argjson assertionCount "${report_assertion_count}" --argjson clusters "${cluster_records}" \
   --argjson publicRoots "${root_records}" \
   '{schemaVersion:$schemaVersion,runId:$runId,targetSha:$targetSha,
+    bootstrapRuntimeRevision:$bootstrapRuntimeRevision,
     runtimeRevision:$runtimeRevision,targetOnlyCleanRoom:true,
+    remoteRevisionBefore:$remoteRevisionBefore,remoteRevisionAfter:$remoteRevisionAfter,
     legacyAmbientStatus:"RETIRED",
     clusters:$clusters,publicRoots:$publicRoots,
     liveMatrixLogSha256:$liveMatrixLogSha256,
     assertionCount:$assertionCount,unknownRequiredArtifacts:0,
-    missingRequiredArtifacts:0,result:"PASS"}' >"${report}"
-chmod 0600 "${report}"
+    missingRequiredArtifacts:0,result:"INCOMPLETE"}' >"${report_pending}"
+chmod 0600 "${report_pending}"
+jq '.result = "PASS"' "${report_pending}" >"${report_final_tmp}"
+chmod 0600 "${report_final_tmp}"
+
+remote_revision_before_argo="$(federation_gitops_remote_revision || true)"
+[[ "${remote_revision_before_argo}" == "${runtime_revision}" && \
+  "$(federation_gitops_current_revision)" == "${runtime_revision}" ]] || \
+  fail 'remote or local runtime Git changed during evidence validation'
+pass_assertion
+federation_gitops_assert_revision "${runtime_revision}" || \
+  fail 'four Argo Applications changed during evidence validation'
+pass_assertion
+remote_revision_after_argo="$(federation_gitops_remote_revision || true)"
+[[ "${remote_revision_after_argo}" == "${runtime_revision}" && \
+  "$(federation_gitops_current_revision)" == "${runtime_revision}" ]] || \
+  fail 'remote or local runtime Git changed after final Argo validation'
+pass_assertion
+[[ "${assertions}" == "${report_assertion_count}" ]] || fail 'validator assertion count drifted during finalization'
+mv "${report_final_tmp}" "${report}"
+rm -f -- "${report_pending}"
 printf 'PASS federation evidence validator: run=%s target=%s runtime=%s assertions=%s unknown=0 missing=0\n' \
   "${run_id}" "${target_sha}" "${runtime_revision}" "${assertions}"

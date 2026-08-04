@@ -29,6 +29,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Target-only terminal-revision validator failure](evidence/federation/20260804T205725Z-p7-target-clean-room-validator-failed/summary.md)
+  records a passed lifecycle whose separate validator rejected the stale
+  bootstrap Git revision in its manifest. It is not an acceptance result.
 - [Target-only P5 source-freeze failure](evidence/federation/20260804T203422Z-p7-target-clean-room-failed/summary.md)
   records the stale P0-P4 freeze anchor and the exact seven-file P7 hardening
   boundary. It is not an acceptance result.

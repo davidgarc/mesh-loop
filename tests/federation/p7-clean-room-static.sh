@@ -89,8 +89,15 @@ grep -Fq 'old local runtime Git worktree survived the initial exact nuke' "${lif
 grep -Fq 'management bootstrap did not create a fresh local runtime Git worktree' "${lifecycle}" || \
   fail 'lifecycle does not prove clean-room runtime Git bootstrap'
 for required in \
+  'federation_gitops_refresh_worktree' \
+  'status --porcelain --untracked-files=all' \
+  'fetch --no-tags origin' \
+  'federation_gitops_remote_revision' \
+  'merge-base --is-ancestor "${local_revision}" "${remote_revision}"' \
+  'merge --ff-only "${remote_revision}"' \
   'federation_gitops_publish_revision "${revision}" || return 1' \
   'GIT_TERMINAL_PROMPT=0 git' \
+  'curl --silent --fail --connect-timeout 2 --max-time 5' \
   'http.lowSpeedLimit=1' \
   'http.lowSpeedTime=10' \
   'push origin main' \
@@ -142,6 +149,13 @@ for required in \
   'targetOnlyCleanRoom:true' \
   'legacyAmbientStatus:"RETIRED"' \
   'legacyAmbientAcceptanceRequired:false' \
+  'bootstrapRuntimeRevision' \
+  'terminal-runtime-git-acceptance' \
+  'clean host runtime Git did not fast-forward to exact remote main' \
+  'host runtime Git differs from remote main before terminal acceptance' \
+  'runtime Git changed during terminal four-Application acceptance' \
+  'terminal host runtime Git differs from remote main after acceptance' \
+  'terminal runtime Git does not descend from its bootstrap revision' \
   'preUnrelatedClusters' \
   'postUnrelatedClusters' \
   'status:"INCOMPLETE"' \
@@ -160,12 +174,22 @@ finalize_line="$(grep -nF 'mv "${evidence_dir}/lifecycle.final.tmp" "${evidence_
 for required in \
   'mesh-loop.federation.validator/v2' \
   'targetOnlyCleanRoom:true' \
+  'bootstrapRuntimeRevision:$bootstrapRuntimeRevision' \
+  'remoteRevisionBefore:$remoteRevisionBefore' \
+  'remoteRevisionAfter:$remoteRevisionAfter' \
   'legacyAmbientStatus:"RETIRED"' \
   'unknownRequiredArtifacts:0' \
   'missingRequiredArtifacts:0' \
   'P5 GitOps evidence is not the exact G0-G4 sequence' \
   'P6 probe evidence has unknown, missing, or incorrect matrix rows' \
   'P6 effective-state probes differ from the retained probe artifact' \
+  'clean-room runtime Git did not advance beyond bootstrap' \
+  'final runtime Git revision does not descend from bootstrap' \
+  'remote runtime Git differs from the clean-room terminal revision before validation' \
+  'remote or local runtime Git changed during evidence validation' \
+  'four Argo Applications changed during evidence validation' \
+  'remote or local runtime Git changed after final Argo validation' \
+  'result = "PASS"' \
   'merge-base --is-ancestor' \
   'P5 G0-G4 revisions are not five distinct commits' \
   'P6 stage revisions are not distinct' \
@@ -183,6 +207,21 @@ for required in \
   'PASS federation evidence validator'; do
   grep -Fq "${required}" "${validator}" || fail "final evidence validator omits ${required}"
 done
+validator_run_guard_line="$(grep -nF 'P7_RUN_ID is not an immutable P7 run ID' "${validator}" | cut -d: -f1)"
+validator_trap_line="$(grep -nF 'trap cleanup EXIT' "${validator}" | cut -d: -f1)"
+[[ "${validator_run_guard_line}" =~ ^[0-9]+$ && "${validator_trap_line}" =~ ^[0-9]+$ && \
+  "${validator_run_guard_line}" -lt "${validator_trap_line}" ]] || \
+  fail 'validator installs destructive cleanup before validating the run ID'
+remote_before_argo_line="$(grep -nF 'remote_revision_before_argo=' "${validator}" | cut -d: -f1)"
+final_argo_line="$(grep -nF 'four Argo Applications changed during evidence validation' "${validator}" | cut -d: -f1)"
+remote_after_argo_line="$(grep -nF 'remote_revision_after_argo=' "${validator}" | cut -d: -f1)"
+publish_report_line="$(grep -nF 'mv "${report_final_tmp}" "${report}"' "${validator}" | cut -d: -f1)"
+[[ "${remote_before_argo_line}" =~ ^[0-9]+$ && "${final_argo_line}" =~ ^[0-9]+$ && \
+  "${remote_after_argo_line}" =~ ^[0-9]+$ && "${publish_report_line}" =~ ^[0-9]+$ && \
+  "${remote_before_argo_line}" -lt "${final_argo_line}" && \
+  "${final_argo_line}" -lt "${remote_after_argo_line}" && \
+  "${remote_after_argo_line}" -lt "${publish_report_line}" ]] || \
+  fail 'validator does not bracket final Argo validation with remote checks before atomic PASS'
 if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' "${lifecycle}"; then
   fail 'lifecycle must not evaluate hook-provided shell text'
 fi

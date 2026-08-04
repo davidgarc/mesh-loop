@@ -4,11 +4,15 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../infra/bootstrap/federation/common.sh
 source "${ROOT_DIR}/infra/bootstrap/federation/common.sh"
+# shellcheck source=../../infra/bootstrap/federation/gitops-runtime.sh
+source "${ROOT_DIR}/infra/bootstrap/federation/gitops-runtime.sh"
 
 NUKE_SCRIPT="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
 current_step='initialization'
 tmp_dir=''
 evidence_dir=''
+terminal_git_pf_log=''
+terminal_git_pf_pid=''
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 fail() {
@@ -43,7 +47,7 @@ target-sha ${P7_TARGET_SHA:-<required-for-execution>}
 10 p5-g2: make federation-p5-g2; P5_EXPECTATION=revoked make federation-acceptance-p5
 11 p5-g3: make federation-p5-g3; P5_EXPECTATION=grant make federation-acceptance-p5
 12 p5-g4: make federation-p5-g4; P5_EXPECTATION=revoked make federation-acceptance-p5
-13 p6: make federation-portal; make federation-acceptance-p6
+13 p6: make federation-portal; make federation-acceptance-p6; re-accept and record terminal runtime Git
 14 release-boundary: retain the reproduced secure-revoked five-cluster target and require exact non-target cluster/network parity
 legacy ambient status: RETIRED; its make up/demo/status/smoke lifecycle is not executed and is not an acceptance gate
 EOF
@@ -64,7 +68,7 @@ case "${1:-}" in
     ;;
 esac
 
-for command_name in awk cmp cp date docker git jq kind make mktemp mv rg rm shasum sort uname; do
+for command_name in awk cmp cp curl date docker git jq kind kubectl make mktemp mv rg rm shasum sort uname; do
   federation_require_cmd "${command_name}"
 done
 federation_ensure_docker_running
@@ -97,6 +101,15 @@ run_hook() {
 cleanup() {
   local status=$?
   set +e
+  if [[ -n "${terminal_git_pf_pid}" ]]; then
+    kill "${terminal_git_pf_pid}" >/dev/null 2>&1 || true
+    wait "${terminal_git_pf_pid}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${terminal_git_pf_log}" ]]; then
+    case "${terminal_git_pf_log}" in
+      "${TMPDIR:-/tmp}"/mesh-loop-p7-terminal-git.*) rm -f -- "${terminal_git_pf_log}" ;;
+    esac
+  fi
   if [[ -n "${tmp_dir}" && -d "${tmp_dir}" ]]; then
     rm -f -- \
       "${tmp_dir}/pre-unrelated-clusters" "${tmp_dir}/post-unrelated-clusters" \
@@ -237,8 +250,8 @@ run_step p4-reapply-acceptance "${ROOT_DIR}" make federation-acceptance-p4
 run_step runtime-git-bootstrap "${ROOT_DIR}" make federation-management-gitops
 [[ -d "${ROOT_DIR}/.demo/federation/runtime-git/worktree/.git" ]] || \
   fail 'management bootstrap did not create a fresh local runtime Git worktree'
-runtime_revision="$(git -C "${ROOT_DIR}/.demo/federation/runtime-git/worktree" rev-parse HEAD)"
-[[ "${runtime_revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'fresh runtime Git worktree has no immutable revision'
+bootstrap_runtime_revision="$(git -C "${ROOT_DIR}/.demo/federation/runtime-git/worktree" rev-parse HEAD)"
+[[ "${bootstrap_runtime_revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'fresh runtime Git worktree has no immutable revision'
 run_step runtime-git-acceptance "${ROOT_DIR}" make federation-acceptance-management-gitops
 
 run_step p5-g0-apply "${ROOT_DIR}" make federation-p5-g0
@@ -254,6 +267,32 @@ run_step p5-g4-acceptance "${ROOT_DIR}" env P5_EXPECTATION=revoked P5_EVIDENCE_P
 
 run_step p6-portal "${ROOT_DIR}" make federation-portal
 run_step p6-acceptance "${ROOT_DIR}" make federation-acceptance-p6
+terminal_git_pf_log="$(mktemp "${TMPDIR:-/tmp}/mesh-loop-p7-terminal-git.XXXXXX")"
+terminal_git_pf_pid="$(federation_gitops_start_port_forward "${terminal_git_pf_log}")"
+federation_gitops_wait_for_gitea || fail 'target runtime Git did not become reachable for terminal refresh'
+terminal_remote_revision="$(federation_gitops_refresh_worktree)" || \
+  fail 'clean host runtime Git did not fast-forward to exact remote main'
+terminal_runtime_revision_before="$(git -C "${ROOT_DIR}/.demo/federation/runtime-git/worktree" rev-parse HEAD)"
+[[ "${terminal_runtime_revision_before}" == "${terminal_remote_revision}" ]] || \
+  fail 'host runtime Git differs from remote main before terminal acceptance'
+run_step terminal-runtime-git-acceptance "${ROOT_DIR}" make federation-acceptance-management-gitops
+runtime_revision="$(git -C "${ROOT_DIR}/.demo/federation/runtime-git/worktree" rev-parse HEAD)"
+terminal_remote_revision_after="$(federation_gitops_remote_revision || true)"
+[[ "${runtime_revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'terminal runtime Git has no immutable revision'
+[[ "${runtime_revision}" == "${terminal_runtime_revision_before}" ]] || \
+  fail 'runtime Git changed during terminal four-Application acceptance'
+[[ "${runtime_revision}" == "${terminal_remote_revision_after}" ]] || \
+  fail 'terminal host runtime Git differs from remote main after acceptance'
+[[ "${runtime_revision}" != "${bootstrap_runtime_revision}" ]] || \
+  fail 'P5/P6 did not advance runtime Git beyond its bootstrap revision'
+git -C "${ROOT_DIR}/.demo/federation/runtime-git/worktree" merge-base --is-ancestor \
+  "${bootstrap_runtime_revision}" "${runtime_revision}" || \
+  fail 'terminal runtime Git does not descend from its bootstrap revision'
+kill "${terminal_git_pf_pid}" >/dev/null 2>&1 || true
+wait "${terminal_git_pf_pid}" >/dev/null 2>&1 || true
+terminal_git_pf_pid=''
+rm -f -- "${terminal_git_pf_log}"
+terminal_git_pf_log=''
 run_hook target-proof-complete p6
 assert_reproduced_target_boundary
 
@@ -289,6 +328,7 @@ post_clusters="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/pos
 jq -n \
   --arg schemaVersion 'mesh-loop.federation.p7-clean-room/v2' \
   --arg runId "${run_id}" --arg targetSha "${target_sha}" \
+  --arg bootstrapRuntimeRevision "${bootstrap_runtime_revision}" \
   --arg runtimeRevision "${runtime_revision}" \
   --arg startedAt "${started_at}" --arg completedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg hostArchitecture "$(uname -m)" \
@@ -298,7 +338,7 @@ jq -n \
   --argjson postUnrelatedNetworks "${post_networks}" \
   --argjson artifacts "${artifact_records}" \
   '{schemaVersion:$schemaVersion,runId:$runId,targetSha:$targetSha,
-    runtimeRevision:$runtimeRevision,
+    bootstrapRuntimeRevision:$bootstrapRuntimeRevision,runtimeRevision:$runtimeRevision,
     startedAt:$startedAt,completedAt:$completedAt,hostArchitecture:$hostArchitecture,
     priorTargetNuked:true,targetOnlyCleanRoom:true,p0ThroughP6Reproduced:true,
     legacyAmbientStatus:"RETIRED",legacyAmbientAcceptanceRequired:false,

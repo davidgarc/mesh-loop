@@ -58,7 +58,8 @@ federation_gitops_start_port_forward() {
 
 federation_gitops_wait_for_gitea() {
   for _ in $(seq 1 120); do
-    if curl --silent --fail "http://127.0.0.1:${FEDERATION_GITEA_PORT}/api/healthz" >/dev/null 2>&1; then
+    if curl --silent --fail --connect-timeout 2 --max-time 5 \
+      "http://127.0.0.1:${FEDERATION_GITEA_PORT}/api/healthz" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -82,6 +83,55 @@ federation_git() {
 
 federation_gitops_current_revision() {
   federation_git -C "$(federation_gitops_worktree)" rev-parse HEAD
+}
+
+federation_gitops_remote_revision() {
+  federation_git -C "$(federation_gitops_worktree)" \
+    ls-remote --heads origin refs/heads/main 2>/dev/null | \
+    awk '$2 == "refs/heads/main" {print $1}'
+}
+
+federation_gitops_refresh_worktree() {
+  local attempts="${1:-30}"
+  local fetched_revision=''
+  local local_revision
+  local remote_revision=''
+  local worktree
+  worktree="$(federation_gitops_worktree)"
+  [[ -d "${worktree}/.git" ]] || {
+    federation_log 'Runtime Git worktree is absent during refresh' >&2
+    return 1
+  }
+  [[ -z "$(git -C "${worktree}" status --porcelain --untracked-files=all)" ]] || {
+    federation_log 'Runtime Git worktree is dirty during refresh' >&2
+    return 1
+  }
+  local_revision="$(git -C "${worktree}" rev-parse HEAD)"
+  for _ in $(seq 1 "${attempts}"); do
+    if federation_git -C "${worktree}" fetch --no-tags origin \
+      refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1; then
+      fetched_revision="$(git -C "${worktree}" rev-parse refs/remotes/origin/main 2>/dev/null || true)"
+      remote_revision="$(federation_gitops_remote_revision || true)"
+      if [[ "${remote_revision}" =~ ^[0-9a-f]{40}$ && \
+        "${fetched_revision}" == "${remote_revision}" ]]; then
+        break
+      fi
+    fi
+    sleep 2
+  done
+  [[ "${remote_revision}" =~ ^[0-9a-f]{40}$ && \
+    "${fetched_revision}" == "${remote_revision}" ]] || {
+    federation_log 'Runtime Git fetch did not converge with remote main' >&2
+    return 1
+  }
+  git -C "${worktree}" merge-base --is-ancestor "${local_revision}" "${remote_revision}" || {
+    federation_log 'Runtime Git remote main is not a fast-forward of the clean host worktree' >&2
+    return 1
+  }
+  git -C "${worktree}" merge --ff-only "${remote_revision}" >/dev/null || return 1
+  [[ "$(git -C "${worktree}" rev-parse HEAD)" == "${remote_revision}" ]] || return 1
+  [[ -z "$(git -C "${worktree}" status --porcelain --untracked-files=all)" ]] || return 1
+  printf '%s\n' "${remote_revision}"
 }
 
 federation_gitops_publish_revision() {
