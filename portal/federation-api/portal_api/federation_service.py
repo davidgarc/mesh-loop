@@ -11,6 +11,7 @@ from portal_api.federation_adapters import (
     RepositoryChange,
     RepositorySnapshot,
 )
+from portal_api.federation_evidence import validate_probe_matrix
 from portal_api.federation_manifests import FederationManifestCatalog, ManifestCatalogError
 from portal_api.federation_schemas import (
     DesiredChangeRead,
@@ -313,7 +314,8 @@ class FederationService:
             and len(evidence.grants) == len(GRANTS)
             and {item.id for item in evidence.grants} == {item.id for item in GRANTS}
         )
-        if not exact_scope:
+        probe_error = validate_probe_matrix(evidence.probes, evidence.desired_revision)
+        if not exact_scope or probe_error:
             reason = EffectiveReason.invalid
         elif desired_revision is None:
             reason = EffectiveReason.desired_unavailable
@@ -336,9 +338,11 @@ class FederationService:
             trust_relationships=evidence.trust_relationships,
             grants=evidence.grants,
             probes=evidence.probes,
-            error="evidence resource IDs do not match configured topology"
-            if not exact_scope
-            else None,
+            error=(
+                "evidence resource IDs do not match configured topology"
+                if not exact_scope
+                else probe_error
+            ),
         )
 
     def _empty_effective(self, reason: EffectiveReason, error: str | None = None) -> EffectiveRead:

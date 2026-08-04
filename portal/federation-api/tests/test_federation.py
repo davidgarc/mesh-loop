@@ -41,6 +41,7 @@ from portal_api.routers.federation import get_federation_service
 NOW = datetime(2026, 8, 3, 20, 0, tzinfo=UTC)
 REV_A = "a" * 40
 REV_B = "b" * 40
+HISTORICAL_REVISIONS = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
 
 
 class FakeRepository:
@@ -160,6 +161,71 @@ def _initial_files(catalog: FederationManifestCatalog) -> dict[str, str | None]:
 
 
 def _evidence(revision: str, observed_at: datetime = NOW) -> EffectiveEvidencePayload:
+    historical = [candidate for candidate in HISTORICAL_REVISIONS if candidate != revision]
+    stage_revisions = {
+        "trustless": historical[0],
+        "trust-only": historical[1],
+        "exact-grant": historical[2],
+        "sibling-denied": historical[2],
+        "revoked": revision,
+    }
+    stage_expectations = {
+        "trustless": (
+            "FAILED",
+            503,
+            None,
+            False,
+            "CERTIFICATE_VERIFY_FAILED; B02 app unchanged",
+        ),
+        "trust-only": (
+            "DENIED",
+            403,
+            GRANTS[0].principal,
+            False,
+            "B02 RBAC default-deny; app unchanged",
+        ),
+        "exact-grant": ("ALLOWED", 200, GRANTS[0].principal, True, None),
+        "sibling-denied": (
+            "DENIED",
+            403,
+            "spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling",
+            False,
+            "B02 RBAC denied sibling identity",
+        ),
+        "revoked": (
+            "DENIED",
+            403,
+            GRANTS[0].principal,
+            False,
+            "principal absent from B02 listeners; B02 RBAC denied",
+        ),
+    }
+    probes = []
+    for stage, (
+        result,
+        http_status,
+        principal,
+        has_marker,
+        failure_detail,
+    ) in stage_expectations.items():
+        for source in ("b01-a", "b01-b"):
+            for destination in ("b02-a", "b02-b"):
+                probes.append(
+                    EffectiveProbeEvidence(
+                        id=f"{stage}-{source}-{destination}",
+                        desired_revision=stage_revisions[stage],
+                        evidence_revision=(
+                            f"p6-{stage}-{source}-{destination}-{stage_revisions[stage][:12]}"
+                        ),
+                        result=result,
+                        http_status=http_status,
+                        observed_principal=principal,
+                        source_cluster=source,
+                        destination_cluster=destination,
+                        destination_marker=destination if has_marker else None,
+                        failure_detail=failure_detail,
+                    )
+                )
     return EffectiveEvidencePayload(
         schema_version="mesh-loop.federation.evidence/v1",
         evidence_revision="evidence-1",
@@ -178,20 +244,7 @@ def _evidence(revision: str, observed_at: datetime = NOW) -> EffectiveEvidencePa
             for item in TRUST_RELATIONSHIPS
         ],
         grants=[EffectiveGrantEvidence(id=GRANTS[0].id, enforced=False, observed_principal=None)],
-        probes=[
-            EffectiveProbeEvidence(
-                id="G0-trust-only-deny",
-                desired_revision=revision,
-                evidence_revision="probe-evidence-1",
-                result="DENIED",
-                http_status=403,
-                observed_principal=GRANTS[0].principal,
-                source_cluster="b01-a",
-                destination_cluster="b02-a",
-                destination_marker="B02/b02-a/pricing",
-                failure_detail="RBAC access denied",
-            )
-        ],
+        probes=probes,
     )
 
 
@@ -501,9 +554,130 @@ def test_probe_contract_retains_revision_and_ambiguity_evidence(
 ) -> None:
     service, _, _, _ = _service(catalog)
 
-    probe = service.state().effective.probes[0]
+    probe = next(
+        item for item in service.state().effective.probes if item.id == "revoked-b01-a-b02-a"
+    )
 
     assert probe.desired_revision == REV_A
-    assert probe.evidence_revision == "probe-evidence-1"
-    assert probe.destination_marker == "B02/b02-a/pricing"
-    assert probe.failure_detail == "RBAC access denied"
+    assert probe.evidence_revision.endswith(REV_A[:12])
+    assert probe.destination_marker is None
+    assert probe.failure_detail == "principal absent from B02 listeners; B02 RBAC denied"
+
+
+def test_exact_five_stage_probe_matrix_is_current(catalog: FederationManifestCatalog) -> None:
+    service, _, _, _ = _service(catalog)
+
+    effective = service.state().effective
+    probes = {probe.id: probe for probe in effective.probes}
+
+    assert effective.current is True
+    assert len(probes) == 20
+    assert {probe_id.rsplit("-b01-", maxsplit=1)[0] for probe_id in probes} == {
+        "trustless",
+        "trust-only",
+        "exact-grant",
+        "sibling-denied",
+        "revoked",
+    }
+    assert {
+        probe.desired_revision
+        for probe_id, probe in probes.items()
+        if probe_id.startswith("revoked-")
+    } == {REV_A}
+
+
+@pytest.mark.parametrize(
+    ("probe_id", "updates"),
+    [
+        ("trustless-b01-a-b02-a", {"result": "DENIED"}),
+        ("trust-only-b01-a-b02-a", {"http_status": 200}),
+        ("exact-grant-b01-a-b02-a", {"observed_principal": None}),
+        ("exact-grant-b01-a-b02-a", {"destination_marker": "b02-b"}),
+        ("sibling-denied-b01-a-b02-a", {"source_cluster": "b01-b"}),
+        ("revoked-b01-a-b02-a", {"failure_detail": None}),
+    ],
+)
+def test_semantically_invalid_probe_is_never_current(
+    catalog: FederationManifestCatalog,
+    probe_id: str,
+    updates: dict[str, object],
+) -> None:
+    evidence = _evidence(REV_A)
+    probes = [
+        probe.model_copy(update=updates) if probe.id == probe_id else probe
+        for probe in evidence.probes
+    ]
+    service, _, _, _ = _service(
+        catalog,
+        evidence=FakeEvidence(evidence.model_copy(update={"probes": probes})),
+    )
+
+    effective = service.state().effective
+
+    assert effective.available is False
+    assert effective.current is False
+    assert effective.reason == "INVALID"
+    assert probe_id in (effective.error or "")
+
+
+def test_incomplete_probe_matrix_is_never_current(catalog: FederationManifestCatalog) -> None:
+    evidence = _evidence(REV_A)
+    service, _, _, _ = _service(
+        catalog,
+        evidence=FakeEvidence(evidence.model_copy(update={"probes": evidence.probes[:-1]})),
+    )
+
+    effective = service.state().effective
+
+    assert effective.current is False
+    assert effective.reason == "INVALID"
+    assert effective.error == "evidence probe matrix must contain exactly 20 rows"
+
+
+def test_substituted_probe_id_is_never_current(catalog: FederationManifestCatalog) -> None:
+    evidence = _evidence(REV_A)
+    probes = [
+        evidence.probes[0].model_copy(update={"id": "trustless-b01-a-b02-c"}),
+        *evidence.probes[1:],
+    ]
+    service, _, _, _ = _service(
+        catalog,
+        evidence=FakeEvidence(evidence.model_copy(update={"probes": probes})),
+    )
+
+    effective = service.state().effective
+
+    assert effective.current is False
+    assert effective.reason == "INVALID"
+    assert effective.error == "evidence probe IDs do not match the required five-stage matrix"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "replacement_revision"),
+    [
+        ("trustless-", REV_A),
+        ("revoked-", "f" * 40),
+        ("sibling-denied-", "e" * 40),
+    ],
+)
+def test_invalid_stage_revision_binding_is_never_current(
+    catalog: FederationManifestCatalog,
+    prefix: str,
+    replacement_revision: str,
+) -> None:
+    evidence = _evidence(REV_A)
+    probes = [
+        probe.model_copy(update={"desired_revision": replacement_revision})
+        if probe.id.startswith(prefix)
+        else probe
+        for probe in evidence.probes
+    ]
+    service, _, _, _ = _service(
+        catalog,
+        evidence=FakeEvidence(evidence.model_copy(update={"probes": probes})),
+    )
+
+    effective = service.state().effective
+
+    assert effective.current is False
+    assert effective.reason == "INVALID"
