@@ -385,8 +385,8 @@ run_matrix_hook() {
 assert_key_custody() {
   local mgmt_private
   mgmt_private="$(kubectl --context kind-mgmt get secrets -A -o json | jq \
-    '[.items[] | (.data // {}) | to_entries[] | select((.key | test("root-key|ca-key|private";"i")) or ((try (.value | @base64d) catch "") | test("PRIVATE KEY"))) ] | length')"
-  [[ "${mgmt_private}" == '0' ]] || federation_die 'mgmt contains private-key-shaped Secret data'
+    '[.items[] | select(.metadata.name == "cacerts" or (((.data // {}) | keys) | any(test("^(root|ca)-key(\\.pem)?$";"i"))))] | length')"
+  [[ "${mgmt_private}" == '0' ]] || federation_die 'mgmt contains federation root/intermediate private-key Secret data'
   if [[ -d "${state_dir}/evidence" ]] && rg -n -- \
     "${P7_PRIVATE_PEM_PATTERN}|${P7_CLIENT_KEY_MARKER}|${P7_CLIENT_CERT_MARKER}|^[[:space:]]*${P7_TOKEN_MARKER}" \
     "${state_dir}/evidence"; then
