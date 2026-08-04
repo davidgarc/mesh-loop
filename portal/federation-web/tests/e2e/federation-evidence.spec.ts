@@ -6,7 +6,14 @@ import type { FederationProbe, FederationState } from "../../src/types";
 
 const revision = "a5664f833387005e981b1e40fcdd63a0364f48b7";
 const now = "2026-08-04T13:15:00Z";
-const evidenceRevision = "evidence-20260804-131500";
+const evidenceRevision = `p6-revoked-${revision.slice(0, 12)}`;
+const stageRevisions: Record<string, string> = {
+  trustless: "1".repeat(40),
+  "trust-only": "2".repeat(40),
+  "exact-grant": "3".repeat(40),
+  "sibling-denied": "3".repeat(40),
+  revoked: revision,
+};
 const checkoutPrincipal = "spiffe://b01.mesh.local/ns/checkout/sa/checkout";
 const siblingPrincipal = "spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling";
 const routes = [
@@ -130,17 +137,25 @@ function stageProbes(
   httpStatus: number,
   observedPrincipal: string | null,
 ): FederationProbe[] {
+  const desiredRevision = stageRevisions[stage];
+  const failureDetails: Record<string, string | null> = {
+    trustless: "CERTIFICATE_VERIFY_FAILED; B02 app unchanged",
+    "trust-only": "B02 RBAC default-deny; app unchanged",
+    "exact-grant": null,
+    "sibling-denied": "B02 RBAC denied sibling identity",
+    revoked: "principal absent from B02 listeners; B02 RBAC denied",
+  };
   return routes.map(([sourceCluster, destinationCluster]) => ({
     id: `${stage}-${sourceCluster}-${destinationCluster}`,
-    desiredRevision: revision,
-    evidenceRevision,
+    desiredRevision,
+    evidenceRevision: `p6-${stage}-${sourceCluster}-${destinationCluster}-${desiredRevision.slice(0, 12)}`,
     result,
     httpStatus,
     observedPrincipal,
     sourceCluster,
     destinationCluster,
     destinationMarker: httpStatus === 200 ? destinationCluster : null,
-    failureDetail: result === "FAILED" ? "CERTIFICATE_VERIFY_FAILED; B02 app unchanged" : null,
+    failureDetail: failureDetails[stage],
   }));
 }
 
@@ -223,6 +238,34 @@ test("fails a stage and the effective rollup when one route has the wrong outcom
   await expect(page.getByTestId("stage-sibling-denied")).toContainText(
     "observed 3/4 matched · Failed",
   );
+  await expect(
+    page.locator(".federation-state").filter({
+      has: page.getByRole("heading", { name: "Effective" }),
+    }),
+  ).toContainText("Failed");
+});
+
+test("fails the effective rollup when historical stages reuse the terminal revision", async ({
+  page,
+}) => {
+  const badState: FederationState = {
+    ...baseState,
+    effective: {
+      ...baseState.effective,
+      probes: baseState.effective.probes.map((probe) =>
+        probe.id.startsWith("trustless-")
+          ? {
+              ...probe,
+              desiredRevision: revision,
+              evidenceRevision: `p6-${probe.id}-${revision.slice(0, 12)}`,
+            }
+          : probe,
+      ),
+    },
+  };
+  await openEvidence(page, badState);
+
+  await expect(page.getByTestId("stage-trustless")).toContainText("Verified");
   await expect(
     page.locator(".federation-state").filter({
       has: page.getByRole("heading", { name: "Effective" }),

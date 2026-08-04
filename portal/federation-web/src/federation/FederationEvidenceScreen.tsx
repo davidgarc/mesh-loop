@@ -43,6 +43,9 @@ const journey = [
     action: "TRUST REMOVED",
     expectedResult: "FAILED",
     expectedStatus: 503,
+    expectedPrincipal: null,
+    expectedMarker: false,
+    expectedFailureDetail: "CERTIFICATE_VERIFY_FAILED; B02 app unchanged",
     detail: "Foreign root absent. TLS cannot establish; the B02 application is not reached.",
   },
   {
@@ -53,6 +56,8 @@ const journey = [
     expectedResult: "DENIED",
     expectedStatus: 403,
     expectedPrincipal: CHECKOUT_PRINCIPAL,
+    expectedMarker: false,
+    expectedFailureDetail: "B02 RBAC default-deny; app unchanged",
     detail: "Identity is authenticated across domains, but no workload allow exists.",
   },
   {
@@ -63,6 +68,8 @@ const journey = [
     expectedResult: "ALLOWED",
     expectedStatus: 200,
     expectedPrincipal: CHECKOUT_PRINCIPAL,
+    expectedMarker: true,
+    expectedFailureDetail: null,
     detail: "Only the canonical B01 checkout principal may reach B02 pricing.",
   },
   {
@@ -73,6 +80,8 @@ const journey = [
     expectedResult: "DENIED",
     expectedStatus: 403,
     expectedPrincipal: SIBLING_PRINCIPAL,
+    expectedMarker: false,
+    expectedFailureDetail: "B02 RBAC denied sibling identity",
     detail: "A sibling B01 identity stays denied; trust never widens authorization.",
   },
   {
@@ -83,6 +92,8 @@ const journey = [
     expectedResult: "DENIED",
     expectedStatus: 403,
     expectedPrincipal: CHECKOUT_PRINCIPAL,
+    expectedMarker: false,
+    expectedFailureDetail: "principal absent from B02 listeners; B02 RBAC denied",
     detail: "The original caller is denied after the exact principal disappears from xDS.",
   },
 ] as const;
@@ -493,9 +504,10 @@ function assessStage(
   );
   const stageProbes = effective.probes.filter((probe) => probe.id.startsWith(`${step.id}-`));
   const unexpected = stageProbes.some((probe) => !expectedIds.has(probe.id));
+  const stageRevisions = new Set(stageProbes.map((probe) => probe.desiredRevision));
   let matched = 0;
   let missing = 0;
-  let mismatched = unexpected;
+  let mismatched = unexpected || stageRevisions.size > 1;
 
   for (const [source, destination] of REQUIRED_ROUTES) {
     const id = `${step.id}-${source}-${destination}`;
@@ -531,9 +543,11 @@ function probeMatches(
     probe.httpStatus === step.expectedStatus &&
     probe.sourceCluster === source &&
     probe.destinationCluster === destination &&
-    probe.desiredRevision === effective.desiredRevision &&
-    probe.evidenceRevision === effective.evidenceRevision &&
-    (!("expectedPrincipal" in step) || probe.observedPrincipal === step.expectedPrincipal)
+    /^[0-9a-f]{40}$/.test(probe.desiredRevision) &&
+    probe.evidenceRevision === `p6-${probe.id}-${probe.desiredRevision.slice(0, 12)}` &&
+    probe.observedPrincipal === step.expectedPrincipal &&
+    probe.destinationMarker === (step.expectedMarker ? destination : null) &&
+    probe.failureDetail === step.expectedFailureDetail
   );
 }
 
@@ -558,7 +572,31 @@ function effectiveStatus(state: FederationState): EvidenceStatus {
   const statuses = journey.map((step) => assessStage(step, state.effective).status);
   if (statuses.includes("failed")) return "failed";
   if (statuses.includes("pending")) return "pending";
+  if (!revisionMatrixMatches(state.effective)) return "failed";
   return "verified";
+}
+
+function revisionMatrixMatches(effective: FederationEffectiveState): boolean {
+  const revisionFor = (stageId: string): string | null => {
+    const revisions = new Set(
+      effective.probes
+        .filter((probe) => probe.id.startsWith(`${stageId}-`))
+        .map((probe) => probe.desiredRevision),
+    );
+    return revisions.size === 1 ? [...revisions][0] : null;
+  };
+  const trustless = revisionFor("trustless");
+  const trustOnly = revisionFor("trust-only");
+  const grant = revisionFor("exact-grant");
+  const sibling = revisionFor("sibling-denied");
+  const revoked = revisionFor("revoked");
+  if (!trustless || !trustOnly || !grant || !sibling || !revoked) return false;
+  return (
+    grant === sibling &&
+    new Set([trustless, trustOnly, grant, revoked]).size === 4 &&
+    revoked === effective.desiredRevision &&
+    effective.evidenceRevision === `p6-revoked-${revoked.slice(0, 12)}`
+  );
 }
 
 function statusLabel(status: EvidenceStatus): string {
