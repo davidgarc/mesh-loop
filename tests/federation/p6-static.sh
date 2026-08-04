@@ -101,5 +101,10 @@ fi
 grep -Fq 'Control-plane only — not traffic proof' \
   "${web_root}/src/federation/FederationEvidenceScreen.tsx" || \
   fail 'Argo reconciliation is not explicitly separated from traffic proof'
+grep -Fq 'proxy_pass http://portal-api.portal.svc.cluster.local/federation/state;' \
+  "${web_root}/nginx.conf" || fail 'deployed web proxy does not target the exact portal API service'
+if rg -n 'resolver [0-9]' "${web_root}/nginx.conf"; then
+  fail 'deployed web proxy hard-codes a cluster DNS service address'
+fi
 
 printf 'PASS P6 static: standalone additive portal; immutable ambient baseline; exact domain/workload/trust/grant/evidence models; read-only mgmt RBAC and evidence console\n'
