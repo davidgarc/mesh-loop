@@ -6,6 +6,7 @@ import type {
   AppPayload,
   AppStatus,
   CatalogApp,
+  FederationState,
   PortalApp,
 } from "./types";
 
@@ -127,4 +128,8 @@ export function revokeAccessRequest(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function getFederationState(persona: string): Promise<FederationState> {
+  return request<FederationState>("/federation/state", persona);
 }
