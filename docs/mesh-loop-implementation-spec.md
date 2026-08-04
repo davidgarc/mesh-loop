@@ -37,10 +37,11 @@ Mesh Loop will move to a five-Kind-cluster target:
   B01-owned service export, route, policy, approval, and acceptance run even
   though the public roots are exchanged bilaterally.
 
-The current `mgmt`/`east`/`west` ambient demo is not an intermediate state. It
-is the immutable rollback baseline. Target implementation must be additive and
-profile-isolated until the five-cluster acceptance suite passes; it must not
-convert the running three-cluster demo in place.
+The historical `mgmt`/`east`/`west` ambient demo is retired and is not an
+intermediate state, rollback target, or release gate. Target implementation is
+profile-isolated and must not convert retained legacy `east`/`west` artifacts
+in place. Their eventual removal is a separate, explicitly approved retirement
+operation after the five-cluster target is proven.
 
 ## 2. Decision and evidence boundary
 
@@ -48,7 +49,7 @@ Three states must remain visibly different:
 
 | State | What is true | What is not true |
 | --- | --- | --- |
-| Current product baseline | The repository at `2228362abe9a8c14995b299fffe6e5f58bae6c56` implements a three-cluster ambient demo with `mgmt`, `east`, and `west`. | It is not B01/B02 federation and is not the five-cluster target. |
+| Retired historical demo | The repository at `2228362abe9a8c14995b299fffe6e5f58bae6c56` implements a three-cluster ambient demo with `mgmt`, `east`, and `west`. | It is not B01/B02 federation, not the five-cluster target, and not a release or rollback gate. |
 | Spike 4 feasibility proof | A disposable Istio `1.30.3` / Kubernetes `1.35.0` two-cluster fixture preserved the exact B01 workload principal through B02 `AUTO_PASSTHROUGH :15443`; its validator passed `33/33`. | It is not current product implementation, five-cluster proof, lifecycle proof, portal proof, or an upgrade guarantee. |
 | Target implementation | This document defines the approved five-cluster architecture, gates, ownership, and file layout. | It is not complete until every required runtime and operational gate records accepted evidence. |
 
@@ -319,28 +320,31 @@ The first implementation does not include:
 - a production availability, scale, compliance, or supported-version claim based
   only on the local Kind implementation.
 
-## 7. Implementation strategy and rollback baseline
+## 7. Implementation strategy and target recovery
 
 The target is a separate repository profile with separate lifecycle commands,
-GitOps roots, evidence paths, and acceptance tests. Until release acceptance:
+GitOps roots, evidence paths, and acceptance tests:
 
-- existing `make up`, `make demo`, and phase acceptance behavior remains the
-  rollback baseline;
+- existing `make up`, `make demo`, and ambient phase acceptance behavior is
+  retired historical behavior and is never invoked by target acceptance;
 - existing `infra/kind/{mgmt,east,west}.yaml`, ambient manifests, ztunnel and
-  waypoint configuration, demos, and phase tests are not refactored for reuse;
+  waypoint configuration, demos, and phase tests are not target dependencies;
 - new commands use a `federation-*` prefix and target only the five canonical
   cluster names;
-- preflight refuses to start the target while baseline clusters are running,
-  because both profiles intentionally use the `mgmt` name;
+- preflight tolerates retained retired-demo `east`/`west` clusters but refuses
+  a non-target `mgmt`, because it collides with the canonical target name;
 - teardown resolves and prints the exact five targets before deleting them and
-  never invokes the baseline `down` or `nuke` targets; and
-- the accepted baseline Git SHA, target Git SHA, pre/post Kind inventory, and
-  Docker-network inventory are captured in every release evidence set.
+  never invokes legacy `down` or `nuke` targets; and
+- the target Git SHA plus pre/post non-target Kind and Docker-network inventory
+  are captured in every release evidence set.
 
-Rollback means stop and remove only the target profile, check out the recorded
-baseline ref, and start the unchanged three-cluster demo. It does not mean
+Recovery means restore the previous accepted target revision or remove and
+recreate only the target profile from its pinned source. It does not mean
 partially converting sidecars back to ambient or restoring shared trust inside a
-failed target runtime.
+failed target runtime. If an interrupted, now-retired rehearsal created a
+non-target `mgmt`, that run-owned collision may be removed before target startup;
+retained `east`/`west` artifacts remain untouched until separately approved
+retirement cleanup.
 
 ## 8. Ordered work packages, dependencies, and gates
 
@@ -349,15 +353,15 @@ a mandatory stop condition, not an invitation to weaken an invariant.
 
 | WP | Deliverable | Depends on | Exit evidence | Stop / rollback gate | Accountable owner |
 | --- | --- | --- | --- | --- | --- |
-| 0 | Freeze and inventory the ambient rollback baseline. | none | Baseline SHA, five-cluster target names reserved, pre-run cluster/network inventory, baseline acceptance result. | Any uncommitted infrastructure/product change or unavailable baseline acceptance: stop; do not build target. | Release/QA |
-| 1 | Add isolated five-cluster profile and control-only `mgmt`. | WP0 | Exact cluster inventory; `mgmt` has GitOps/evidence only; all lifecycle targets are scope-safe. | Any target command mutates `east`, `west`, or baseline paths/state: remove target profile and return to baseline. | Platform |
+| 0 | Freeze target inputs and inventory the clean-room boundary. | none | Target SHA, five-cluster target names, pinned versions, and pre-run non-target cluster/network inventory. | Any uncommitted target source, ambiguous target ownership, or unavailable pinned input: stop; do not build target. | Release/QA |
+| 1 | Add isolated five-cluster profile and control-only `mgmt`. | WP0 | Exact target cluster inventory; `mgmt` has GitOps/evidence only; all lifecycle targets are scope-safe. | Any target command mutates retained `east`, `west`, or unrelated paths/state: remove only the target profile and investigate. | Platform |
 | 2 | Establish separate B01/B02 PKI and key custody. | WP1 | Distinct fingerprints, four verified intermediate chains, issuer-secret placement, secret scan proving `mgmt`/Git contain no private key. | Shared key/root, private key on `mgmt`/Git, or unverifiable chain: destroy disposable target PKI and recreate; do not continue. | PKI/Security |
 | 3 | Install sidecar-only, two-cluster multicluster meshes inside each domain. | WP2 | Same-domain cross-cluster calls succeed for B01 and B02; exact workload IDs persist; no ambient components; remote-secret boundary scan passes. | Any cross-domain remote secret, ambient component, wrong trust domain, or same-domain identity loss: tear down target and fix profile. | Mesh Platform |
 | 4 | Add bilateral bound public roots, B02 exports/Gateways, and B01 imports. | WP3 | Desired/reconciled/effective bundle fingerprints; exact import/export match; B02 Gateways are pass-through; no-bundle call fails TLS. | SDS lacks the foreign root, a root is unbound/aliased, Gateway terminates TLS, or B01 uses B02 API discovery: remove import and foreign bundles, confirm local-only roots, stop. | Mesh Platform + PKI/Security |
 | 5 | Add B02-owned authorization and run the full five-cluster proof. | WP4 | Trust-only `403`, exact-principal `200`, sibling `403`, revoke `403`, reverse denied, both B02 clusters identified, cleanup inventory matches. This is the **PLATFORM-PROVEN** milestone. | Wrong principal succeeds, exact principal is not observed at B02, revocation remains stale after bounded convergence, or destination proof is ambiguous: delete exact allow, remove import/bundles, stop. | B02 Service Owner + Release/QA |
 | 6 | Prove bundle/intermediate rotation, emergency revocation, upgrade, and recovery. | WP5 | Overlap rotation and removal evidence; one-cluster-at-a-time issuer rotation; version-skew matrix; rollback rehearsal. | Any rotation or upgrade creates an unbounded allow, identity substitution, or unrecoverable outage: restore previous desired revision and trust overlap, or recreate target; no portal work. | PKI/Security + Mesh Platform + Release/QA |
 | 7 | Add the narrow portal workflow. | WP6 | Portal shows desired/reconciled/effective separately, exact identities/fingerprints/revisions, owner approvals, probes, and revoke. API/build/E2E and live mesh tests pass. | Portal can bypass B02 ownership, handle private keys, claim success without effective proof, or create reverse access: disable/remove the federation feature and retain direct GitOps operation. | Portal + B02 Service Owner |
-| 8 | Release and document cutover/rollback. | WP7 | Full clean-room run, retained evidence index, runbook, owner sign-off, baseline rollback rehearsal. | Any required evidence is missing or version/environment differs from the accepted matrix: do not promote; baseline remains the supported demo. | Product/Architecture + Release/QA |
+| 8 | Release and document target recovery. | WP7 | Full target-only clean-room run, retained evidence index, runbook, validator result, and owner sign-off. | Any required evidence is missing or version/environment differs from the accepted matrix: do not promote the target. | Product/Architecture + Release/QA |
 
 ### 8.1 Package-specific requirements
 
@@ -480,7 +484,7 @@ portal/web/tests/e2e/federation-access.spec.ts
 The future Makefile exposes only orchestration entry points such as
 `federation-up`, `federation-status`, `federation-acceptance`,
 `federation-down`, and `federation-nuke`. It must delegate to the scoped scripts
-above and must not reuse destructive baseline targets.
+above and must not reuse destructive legacy-demo targets.
 
 ## 10. CI and runtime acceptance matrix
 
@@ -509,7 +513,7 @@ semantic gate.
 
 | ID | State / action | Expected result | Required effective evidence |
 | --- | --- | --- | --- |
-| R01 | Clean start | Five target clusters and only the intended target networks appear. | Pre/post inventory, cluster UIDs, node readiness, pinned versions. |
+| R01 | Clean target start | Exactly five target clusters and the intended target networks appear; tolerated non-target inventory is recorded but is not acceptance evidence. | Pre/post non-target inventory, target cluster UIDs, node readiness, pinned versions. |
 | R02 | `mgmt` inspection | No application, Istio CA, workload issuer key, mesh remote secret, or app data path exists. | Workload/Secret inventory and network trace or proxy access evidence. |
 | R03 | PKI inspection | B01 and B02 roots differ; four intermediates validate only to their domain root; workload URI SANs match canonical domains. | Public fingerprints, `openssl verify`, sanitized leaf SAN output. |
 | R04 | B01 in-domain call | B01 caller reaches local and remote B01 endpoint with the original B01 identity. | Destination cluster markers and destination-side peer identity. |
@@ -524,7 +528,7 @@ semantic gate.
 | R13 | Gateway inspection | `15443` is pass-through on both B02 gateways. | `tls_inspector`, encoded SNI match, `tcp_proxy`; no `DownstreamTlsContext` or listener SDS credential. |
 | R14 | Revoke | After effective listener convergence, the original caller returns `403`. | Desired deletion, Argo revision, principal absent from listener, final denial. |
 | R15 | Reverse probe | B02-to-B01 is denied or unroutable. | No B01 export/import pair and no reverse policy; negative probe result. |
-| R16 | Cleanup | Target clusters/networks are removed and baseline artifacts are unchanged. | Inventory matches R01 pre-state; baseline SHA/diff and acceptance remain clean. |
+| R16 | Target-only clean-room replay | The exact target is nuked and P0-P6 are reproduced from the pinned source into the retained secure-revoked state. | Target lifecycle manifest passes; pre/post non-target inventories match; validator reports zero missing or unknown required evidence. |
 
 Every live row is blocking. Retries may wait for a documented bounded
 reconciliation interval, but they may not rewrite policy, relax identity, add an
@@ -625,7 +629,7 @@ Each run has an immutable ID and a sanitized summary at
 `.demo/federation/evidence/<run-id>/` directory for local review. The summary
 records:
 
-- baseline and target Git SHAs, dirty-state check, work package, operator, date,
+- target Git SHA, dirty-state check, work package, operator, date,
   timezone, host architecture, and exact tool/image versions;
 - pre/post Kind cluster and Docker network inventories;
 - cluster UIDs, mesh IDs, networks, trust domains, and control-plane revisions;
@@ -665,7 +669,7 @@ unavailable optional evidence and never turns it into a pass.
 | Portal outruns platform truth | UI approves a state that is not effective or bypasses destination ownership. | WP7 dependency, owner checks, read-only evidence adapter, feature rollback. | Portal + Product |
 | Reverse access appears accidentally | Bilateral trust becomes bilateral authorization. | C12/R15, directional data model, separate B01-owned reverse grant. | B01 and B02 Service Owners |
 | Five-cluster resource pressure | Timing failures are misread as architecture failure or success. | Preflight capacity floor, bounded readiness, resource telemetry, clean rerun on infrastructure fault. | Platform + Release/QA |
-| Baseline is changed during replatforming | No known-good rollback remains. | Additive profile, frozen SHA, path-scope checks, clean baseline acceptance before and after. | Release/QA + Architecture |
+| Retired-demo state contaminates target proof | Legacy health or unrelated resources are mistaken for target acceptance. | Target-only lifecycle, exact target ownership, pre/post non-target inventory equality, and no legacy runtime probes. | Release/QA + Architecture |
 
 ## 15. Ownership and approval boundaries
 
@@ -706,8 +710,12 @@ Mesh Loop implements this specification only when:
    destination ownership plus desired/reconciled/effective state separation;
 8. the evidence summary is complete, sanitized, validator-approved, and signed
    off by the accountable owners; and
-9. the unchanged three-cluster ambient baseline can still be restored from its
-   recorded ref.
+9. the five-cluster target can be recreated from its pinned source in a
+   target-only clean room with zero missing or unknown required evidence.
+
+The retired three-cluster ambient demo is historical evidence only. Its runtime
+health and restorability are intentionally excluded from this definition of
+done.
 
 Until then, report the five-cluster architecture as **target implementation in
 progress**. Report Spike 4 only as **proof of feasibility in its tested

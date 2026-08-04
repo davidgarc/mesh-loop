@@ -1,26 +1,22 @@
 # mesh-loop
 
-`mesh-loop` is a local, laptop-runnable showcase for Istio ambient mode across
-multiple Kubernetes clusters, bootstrapped by GitOps with Argo CD, and managed
-through a self-service portal for app onboarding and owner-approved app-to-app
-access.
+`mesh-loop` is a local, laptop-runnable five-cluster Istio sidecar federation
+target. It preserves original SPIFFE workload identity across two independently
+rooted business domains, uses explicit public-root binding and destination-owned
+authorization, and is reconciled through GitOps with Argo CD.
 
 ## Current State
 
-This repository is a complete Phase 11 demo environment. `make up` creates
-three Kind clusters, installs MetalLB, deploys local Gitea on `mgmt`, generates
-demo-only mesh CA material and remote cluster credentials, builds and loads the
-sample app plus portal images, seeds a local `mesh/gitops` repository, installs
-Argo CD, registers `east` and `west`, and applies the root app-of-apps.
+The canonical `mgmt`, `b01-a`, `b01-b`, `b02-a`, and `b02-b` target is
+implemented and live-proven through the P7 serial mixed-version canary. Final
+technical acceptance is the target-only clean-room P0-P6 reproduction plus its
+live evidence validator; accountable-owner sign-off remains a separate release
+boundary.
 
-The workload clusters run Istio ambient mode in a multi-primary, multi-network
-shape. Each workload cluster has its own `istiod`, CNI, ztunnel, east-west
-Gateway, Kiali, Prometheus, and Grafana. `pricing` is deployed in both clusters
-with ambient waypoint enrollment so the demo can show zero-trust authorization,
-cross-cluster failover, and weighted HTTP traffic shifting. The management
-cluster publishes Portal, Argo CD, Kiali, and Grafana through ingress-nginx on
-clean `*.mesh.local` URLs; the demo path no longer depends on `kubectl
-port-forward`.
+The older three-cluster ambient demo is retired historical material. Its
+`make up`, status, smoke, and restorability are not rollback requirements,
+release blockers, or completion gates for the sidecar target. See
+[Decision 0008](docs/decisions/0008-retire-ambient-release-gate.md).
 
 ## Prerequisites
 
@@ -29,7 +25,10 @@ npm, GNU-compatible `make`, and network access the first time pinned images,
 manifests, charts, Gateway API CRDs, Go builder images, Python images, Python
 packages, Node packages, and Playwright Chromium are pulled.
 
-## Quickstart
+## Retired ambient commands (historical only)
+
+These commands document the former ambient demo. Do not use their result as
+five-cluster target acceptance:
 
 ```sh
 make help
@@ -42,9 +41,9 @@ make acceptance-phase11
 `make up` is idempotent. Re-running it reconciles the three Kind clusters and
 MetalLB configuration.
 
-## Demo Lifecycle
+## Retired demo lifecycle
 
-The supported lifecycle is:
+The historical lifecycle was:
 
 - `make doctor`: Phase 1 pre-flight host checks.
 - `make up`: create three Kind clusters, install MetalLB, deploy Gitea,
@@ -104,9 +103,10 @@ The supported lifecycle is:
 - [`docs/`](docs/README.md): current architecture, canonical target
   specification, demo script, runbook, decisions, and build log.
 
-The current three-cluster ambient environment remains the rollback baseline.
-The approved but not-yet-implemented five-cluster sidecar target is defined in
-the [canonical implementation specification](docs/mesh-loop-implementation-spec.md).
+The three-cluster ambient environment is retired and is not a rollback target.
+The implemented five-cluster sidecar target and its target-only completion
+contract are defined in the
+[canonical implementation specification](docs/mesh-loop-implementation-spec.md).
 
 ## GitOps Model
 

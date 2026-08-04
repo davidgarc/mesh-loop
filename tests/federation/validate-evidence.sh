@@ -20,7 +20,6 @@ done
 
 target_sha="${P7_TARGET_SHA:-}"
 run_id="${P7_RUN_ID:-}"
-baseline_sha='2228362abe9a8c14995b299fffe6e5f58bae6c56'
 evidence_dir="$(federation_state_dir)/evidence/${run_id}"
 lifecycle="${evidence_dir}/lifecycle.json"
 p5_sequence="${evidence_dir}/p5-gitops-sequence.tsv"
@@ -44,16 +43,15 @@ require_file() {
 pass_assertion
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || fail 'source worktree is not completely clean'
 pass_assertion
-git cat-file -e "${baseline_sha}^{commit}" || fail 'frozen ambient rollback baseline is unavailable'
-pass_assertion
-
 for file in "${lifecycle}" "${p5_sequence}" "${p6_state}" "${p6_probes}"; do require_file "${file}"; done
-jq -e --arg run "${run_id}" --arg target "${target_sha}" --arg baseline "${baseline_sha}" '
-  .schemaVersion == "mesh-loop.federation.p7-clean-room/v1" and
-  .runId == $run and .targetSha == $target and .baselineSha == $baseline and
-  .priorTargetNuked == true and .ambientBaselineReproven == true and
+jq -e --arg run "${run_id}" --arg target "${target_sha}" '
+  .schemaVersion == "mesh-loop.federation.p7-clean-room/v2" and
+  .runId == $run and .targetSha == $target and
+  .priorTargetNuked == true and .targetOnlyCleanRoom == true and
+  .legacyAmbientStatus == "RETIRED" and .legacyAmbientAcceptanceRequired == false and
   .p0ThroughP6Reproduced == true and .terminalAuthorization == "revoked" and
   .targetRetained == true and .status == "PASS" and
+  .preUnrelatedClusters == .postUnrelatedClusters and
   .preUnrelatedNetworks == .postUnrelatedNetworks and
   ([.artifacts[].name] | sort) == ["p5-gitops-sequence.tsv","p6-effective-state.json","p6-guided-probes.json"] and
   ([.artifacts[].sha256 | select(test("^[0-9a-f]{64}$"))] | length) == 3 and
@@ -68,9 +66,47 @@ for artifact in p5-gitops-sequence.tsv p6-effective-state.json p6-guided-probes.
 done
 
 expected_clusters='b01-a b01-b b02-a b02-b mgmt'
-actual_clusters="$(kind get clusters | sort | tr '\n' ' ' | sed 's/ $//')"
-[[ "${actual_clusters}" == "${expected_clusters}" ]] || fail "live Kind inventory is ${actual_clusters:-empty}"
+actual_clusters=''
+unrelated_clusters=''
+while IFS= read -r cluster; do
+  [[ -n "${cluster}" ]] || continue
+  if federation_is_target_cluster "${cluster}"; then
+    actual_clusters="${actual_clusters}${cluster}"$'\n'
+  else
+    unrelated_clusters="${unrelated_clusters}${cluster}"$'\n'
+  fi
+done < <(kind get clusters)
+actual_clusters="$(printf '%s' "${actual_clusters}" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
+[[ "${actual_clusters}" == "${expected_clusters}" ]] || fail "live target Kind inventory is ${actual_clusters:-empty}"
 pass_assertion
+
+unrelated_clusters_json="$(printf '%s' "${unrelated_clusters}" | sed '/^$/d' | sort | jq -Rsc 'split("\n") | map(select(length > 0))')"
+jq -e --argjson current "${unrelated_clusters_json}" '.postUnrelatedClusters == $current' "${lifecycle}" >/dev/null || \
+  fail 'live non-target Kind inventory differs from the clean-room manifest'
+pass_assertion
+
+is_target_network() {
+  case "$1" in
+    mesh-loop-federation-mgmt | \
+    mesh-loop-federation-b01-a | \
+    mesh-loop-federation-b01-b | \
+    mesh-loop-federation-b02-a | \
+    mesh-loop-federation-b02-b | \
+    mesh-loop-federation-edge-b02-a | \
+    mesh-loop-federation-edge-b02-b) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+unrelated_networks=''
+while IFS= read -r network; do
+  [[ -n "${network}" ]] || continue
+  is_target_network "${network}" || unrelated_networks="${unrelated_networks}${network}"$'\n'
+done < <(docker network ls --format '{{.Name}}')
+unrelated_networks_json="$(printf '%s' "${unrelated_networks}" | sed '/^$/d' | sort | jq -Rsc 'split("\n") | map(select(length > 0))')"
+jq -e --argjson current "${unrelated_networks_json}" '.postUnrelatedNetworks == $current' "${lifecycle}" >/dev/null || \
+  fail 'live non-target Docker-network inventory differs from the clean-room manifest'
+pass_assertion
+
 for network in \
   mesh-loop-federation-mgmt mesh-loop-federation-b01-a mesh-loop-federation-b01-b \
   mesh-loop-federation-b02-a mesh-loop-federation-b02-b \
@@ -283,14 +319,15 @@ cat "${live_matrix_log}"
 pass_assertion
 pass_assertion
 
-jq -n --arg schemaVersion 'mesh-loop.federation.validator/v1' \
+jq -n --arg schemaVersion 'mesh-loop.federation.validator/v2' \
   --arg runId "${run_id}" --arg targetSha "${target_sha}" \
-  --arg baselineSha "${baseline_sha}" --arg runtimeRevision "${runtime_revision}" \
+  --arg runtimeRevision "${runtime_revision}" \
   --arg liveMatrixLogSha256 "$(shasum -a 256 "${live_matrix_log}" | awk '{print $1}')" \
   --argjson assertionCount "${assertions}" --argjson clusters "${cluster_records}" \
   --argjson publicRoots "${root_records}" \
   '{schemaVersion:$schemaVersion,runId:$runId,targetSha:$targetSha,
-    baselineSha:$baselineSha,runtimeRevision:$runtimeRevision,
+    runtimeRevision:$runtimeRevision,targetOnlyCleanRoom:true,
+    legacyAmbientStatus:"RETIRED",
     clusters:$clusters,publicRoots:$publicRoots,
     liveMatrixLogSha256:$liveMatrixLogSha256,
     assertionCount:$assertionCount,unknownRequiredArtifacts:0,

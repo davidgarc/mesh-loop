@@ -21,7 +21,7 @@ for required in \
   'mesh-loop-federation-edge-b02-a mesh-loop-federation-edge-b02-b' \
   '.demo/federation' \
   'docs/evidence/federation' \
-  'Ambient baseline clusters mgmt/east/west'; do
+  'Retired legacy clusters east/west'; do
   grep -Fq "${required}" <<<"${nuke_plan}" || fail "nuke plan omits ${required}"
 done
 
@@ -42,14 +42,12 @@ for required in \
 done
 
 if grep -Eq 'infra/bootstrap/(down|nuke)\.sh|make (down|nuke)' "${nuke}"; then
-  fail 'target nuke invokes an ambient baseline lifecycle command'
+  fail 'target nuke invokes a retired ambient lifecycle command'
 fi
 
 lifecycle_plan="$(bash "${lifecycle}" --plan)"
 for required in \
-  "baseline-sha 2228362abe9a8c14995b299fffe6e5f58bae6c56" \
-  'make acceptance-phase00' \
-  'MESH_LOOP_SKIP_HOSTS=1 make demo' \
+  'make federation-p7-static' \
   'infra/bootstrap/federation/10-kind.sh' \
   'make federation-acceptance-p1' \
   'make federation-pki' \
@@ -65,9 +63,20 @@ for required in \
   'P5_EXPECTATION=grant' \
   'P5_EXPECTATION=revoked' \
   'make federation-acceptance-p6' \
-  'baseline-rollback' \
+  'legacy ambient status: RETIRED' \
   'retain the reproduced secure-revoked five-cluster target'; do
   grep -Fq "${required}" <<<"${lifecycle_plan}" || fail "lifecycle plan omits ${required}"
+done
+
+for prohibited in \
+  'make acceptance-phase00' \
+  'MESH_LOOP_SKIP_HOSTS=1 make demo' \
+  'baseline-worktree' \
+  'ambientBaselineReproven'; do
+  ! grep -Fq "${prohibited}" "${lifecycle}" || \
+    fail "target-only lifecycle still contains retired ambient gate ${prohibited}"
+  ! grep -Fq "${prohibited}" "${validator}" || \
+    fail "target-only validator still contains retired ambient gate ${prohibited}"
 done
 
 [[ "$(grep -Fc 'nuke.sh --confirm-exact-federation-target' <<<"${lifecycle_plan}")" == '1' ]] || \
@@ -81,7 +90,12 @@ grep -Fq 'P7_LIFECYCLE_HOOK must be an absolute path' "${lifecycle}" || \
 grep -Fq 'assert_reproduced_target_boundary' "${lifecycle}" || \
   fail 'lifecycle does not retain and validate the reproduced target'
 for required in \
-  'mesh-loop.federation.p7-clean-room/v1' \
+  'mesh-loop.federation.p7-clean-room/v2' \
+  'targetOnlyCleanRoom:true' \
+  'legacyAmbientStatus:"RETIRED"' \
+  'legacyAmbientAcceptanceRequired:false' \
+  'preUnrelatedClusters' \
+  'postUnrelatedClusters' \
   'status:"INCOMPLETE"' \
   'lifecycle.final.tmp' \
   'shasum -a 256' \
@@ -96,6 +110,9 @@ finalize_line="$(grep -nF 'mv "${evidence_dir}/lifecycle.final.tmp" "${evidence_
 [[ "${hook_line}" =~ ^[0-9]+$ && "${finalize_line}" =~ ^[0-9]+$ && "${hook_line}" -lt "${finalize_line}" ]] || \
   fail 'lifecycle can persist PASS before the completion hook succeeds'
 for required in \
+  'mesh-loop.federation.validator/v2' \
+  'targetOnlyCleanRoom:true' \
+  'legacyAmbientStatus:"RETIRED"' \
   'unknownRequiredArtifacts:0' \
   'missingRequiredArtifacts:0' \
   'P5 GitOps evidence is not the exact G0-G4 sequence' \
@@ -107,6 +124,8 @@ for required in \
   'all(.domains[]; ([.rootFingerprints[]] | sort) == $liveRoots)' \
   '.evidenceRevision == "p6-\(.id)-\(.desiredRevision[0:12])"' \
   'digest differs from the clean-room manifest' \
+  'live non-target Kind inventory differs from the clean-room manifest' \
+  'live non-target Docker-network inventory differs from the clean-room manifest' \
   'remote discovery credential boundary is unsafe' \
   'tests/federation/bound-public-roots.sh' \
   'tests/federation/exact-authorization.sh' \
@@ -120,4 +139,4 @@ if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' "${lifecycle}"; then
   fail 'lifecycle must not evaluate hook-provided shell text'
 fi
 
-printf 'PASS P7 clean-room static: exact prior-target nuke, ambient baseline rollback, P0-P6 reproduction, retained secure-revoked target, run-scoped sanitized artifacts, deterministic zero-unknown validator, runtime Git clean bootstrap, and hook contract are source-validated\n'
+printf 'PASS P7 clean-room static: target-only P0-P6 reproduction, exact prior-target nuke, retired ambient non-gate, retained secure-revoked target, preserved non-target inventory, run-scoped sanitized artifacts, deterministic zero-unknown validator, runtime Git clean bootstrap, and hook contract are source-validated\n'

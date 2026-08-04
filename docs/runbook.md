@@ -221,14 +221,13 @@
 ## Five-cluster federation target — P7 operator checkpoint
 
 This section applies only to the isolated `mgmt`, `b01-a`, `b01-b`, `b02-a`,
-and `b02-b` sidecar target. The earlier phase commands operate the frozen
-three-cluster ambient rollback baseline. Never substitute one lifecycle for the
-other, and never mutate `east`, `west`, or baseline state from a federation
-target command.
+and `b02-b` sidecar target. The earlier ambient phase commands are retired and
+are not a rollback or completion gate. Never invoke them from target acceptance,
+and never mutate retained `east` or `west` state from a federation target
+command.
 
 ### Frozen inputs
 
-- Ambient rollback baseline: `2228362abe9a8c14995b299fffe6e5f58bae6c56`.
 - Kubernetes: `v1.35.0` on all five federation clusters.
 - Pinned/final Istio: `1.30.3`; adjacent canary: `1.29.6`.
 - P7 rotation ID: an immutable ID such as `p7-20260804-release4`.
@@ -323,10 +322,18 @@ clean-room destruction in the same change window.
 
 `make federation-acceptance-p7` is destructive to the isolated federation
 target. It must run only with its exact confirmation contract, after live
-upgrade acceptance and evidence capture. It proves target nuke, frozen ambient
-baseline restoration, clean-room target reproduction, inventory parity, and the
-retained secure grant-revoked terminal state. The ambient rollback baseline is
-not modified by that target lifecycle.
+upgrade acceptance and evidence capture. It proves exact target nuke,
+target-only clean-room P0-P6 reproduction, non-target inventory parity, and the
+retained secure grant-revoked terminal state. It never runs the retired ambient
+`up`, `demo`, `status`, or `smoke` lifecycle.
+
+Retained legacy `east`/`west` clusters and networks are not target evidence and
+do not block target acceptance. A non-target `mgmt` does block startup because
+the canonical target owns that name. If an interrupted retired-baseline
+rehearsal created that collision, remove only the run-owned `mgmt` cluster and
+`mesh-mgmt` network as aborted-run cleanup. Do not remove `east`, `west`,
+`mesh-east`, or `mesh-west` until the target is proven and a separate retirement
+operation is explicitly approved and documented.
 
 The lifecycle writes a sanitized, run-scoped manifest plus the exact P5 GitOps
 sequence and P6 effective/probe artifacts under

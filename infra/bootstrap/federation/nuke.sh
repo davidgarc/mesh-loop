@@ -22,7 +22,7 @@ print_plan() {
   federation_log 'Scoped nuke targets (networks): mesh-loop-federation-mgmt mesh-loop-federation-b01-a mesh-loop-federation-b01-b mesh-loop-federation-b02-a mesh-loop-federation-b02-b mesh-loop-federation-edge-b02-a mesh-loop-federation-edge-b02-b'
   federation_log "Scoped nuke target (ignored state): ${ROOT_DIR}/.demo/federation"
   federation_log "Committed evidence is preserved: ${ROOT_DIR}/docs/evidence/federation"
-  federation_log 'Ambient baseline clusters mgmt/east/west, mesh-mgmt/mesh-east/mesh-west networks, and all other paths are out of scope'
+  federation_log 'Retired legacy clusters east/west, mesh-east/mesh-west networks, and all other paths are out of scope; a non-federation mgmt remains an explicit name collision'
 }
 
 case "${1:-}" in
@@ -191,4 +191,4 @@ if [[ -e "${state_dir}" ]]; then
 fi
 [[ ! -e "${state_dir}" ]] || federation_die "federation state survived exact nuke: ${state_dir}"
 
-federation_log 'PASS exact federation nuke: target clusters, networks, and ignored state absent; non-target inventory, committed evidence, and ambient baseline preserved'
+federation_log 'PASS exact federation nuke: target clusters, networks, and ignored state absent; non-target inventory and committed evidence preserved'

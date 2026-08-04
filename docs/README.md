@@ -7,22 +7,31 @@
   and ownership model for the five-cluster sidecar target.
 
 The isolated target is implemented and live-proven through the P7 serial
-mixed-version canary, but it is not release-accepted. The clean-room lifecycle,
-final evidence validation, and owner sign-off remain blocking. Spike 4 is
-feasibility evidence, not product acceptance.
+mixed-version canary, but it is not release-accepted. The target-only clean-room
+lifecycle, final evidence validation, and owner sign-off remain blocking. Spike
+4 is feasibility evidence, not product acceptance.
 
-## Current rollback baseline
+## Retired legacy demo
 
-- [Architecture](architecture.md) documents the current three-cluster ambient
-  demo.
-- [Demo script](demo-script.md) is the presenter flow for that baseline.
-- [Runbook](runbook.md) covers baseline operation and troubleshooting.
+- [Architecture](architecture.md) documents the historical three-cluster
+  ambient demo.
+- [Demo script](demo-script.md) is the historical presenter flow.
+- [Runbook](runbook.md) retains historical operation and troubleshooting notes.
 
-The ambient demo remains the immutable rollback baseline; it is not an
-intermediate version of the five-cluster sidecar target.
+The three-cluster ambient demo is retired historical material. Its ability to
+start, report status, or pass smoke tests is not a release blocker, rollback
+requirement, or completion gate for the five-cluster sidecar target. Legacy
+runtime artifacts remain outside federation lifecycle commands until a separate,
+explicitly approved retirement cleanup.
+
+- [Decision 0008](decisions/0008-retire-ambient-release-gate.md) records the
+  target-only release boundary and the legacy cleanup constraint.
 
 ## Federation evidence
 
+- [Retired ambient baseline interruption](evidence/federation/20260804T193000Z-p7-clean-room-retired-baseline/summary.md)
+  records the owner-directed stop of the obsolete rollback rehearsal and the
+  target-only continuation boundary. It is not an acceptance result.
 - [P7 resilience and upgrade preflight](evidence/federation/20260804T173706Z-p7-upgrade-preflight/summary.md)
   records the accepted rotation, emergency recovery, restart rehearsal, and
   read-only upgrade preflight.

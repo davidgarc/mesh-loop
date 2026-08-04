@@ -5,10 +5,8 @@ ROOT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../infra/bootstrap/federation/common.sh
 source "${ROOT_DIR}/infra/bootstrap/federation/common.sh"
 
-FROZEN_BASELINE_SHA='2228362abe9a8c14995b299fffe6e5f58bae6c56'
 NUKE_SCRIPT="${ROOT_DIR}/infra/bootstrap/federation/nuke.sh"
 current_step='initialization'
-baseline_worktree=''
 tmp_dir=''
 evidence_dir=''
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -25,17 +23,16 @@ Usage: tests/federation/p7-clean-room.sh --plan
          tests/federation/p7-clean-room.sh --confirm-clean-room-release
 
 Optional P7_LIFECYCLE_HOOK must be an absolute, non-symlinked executable path.
-It is called as: HOOK EVENT STEP RUN_ID TARGET_SHA BASELINE_SHA.
+It is called as: HOOK EVENT STEP RUN_ID TARGET_SHA.
 EOF
 }
 
 print_plan() {
   cat <<EOF
 P7 clean-room lifecycle plan
-baseline-sha ${FROZEN_BASELINE_SHA}
 target-sha ${P7_TARGET_SHA:-<required-for-execution>}
-01 prior-target-nuke: infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target
-02 baseline-rollback: make acceptance-phase00; make up; MESH_LOOP_SKIP_HOSTS=1 make demo; NO_COLOR=1 make status; make smoke; make down
+01 p0-static: make federation-p7-static
+02 prior-target-nuke: infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target
 03 p1: make federation-preflight; infra/bootstrap/federation/10-kind.sh; make federation-acceptance-p1
 04 p2: make federation-pki; make federation-gitops; make federation-in-domain; make federation-acceptance-p2
 05 p3: make federation-p3-apply; make federation-acceptance-p3; rollback; re-accept P2; identically reapply/re-accept P3
@@ -47,7 +44,8 @@ target-sha ${P7_TARGET_SHA:-<required-for-execution>}
 11 p5-g3: make federation-p5-g3; P5_EXPECTATION=grant make federation-acceptance-p5
 12 p5-g4: make federation-p5-g4; P5_EXPECTATION=revoked make federation-acceptance-p5
 13 p6: make federation-portal; make federation-acceptance-p6
-14 release-boundary: retain the reproduced secure-revoked five-cluster target and require exact non-target Docker-network parity
+14 release-boundary: retain the reproduced secure-revoked five-cluster target and require exact non-target cluster/network parity
+legacy ambient status: RETIRED; its make up/demo/status/smoke lifecycle is not executed and is not an acceptance gate
 EOF
 }
 
@@ -73,13 +71,10 @@ federation_ensure_docker_running
 
 target_sha="${P7_TARGET_SHA:-}"
 run_id="${P7_RUN_ID:-}"
-baseline_sha="${P7_BASELINE_SHA:-${FROZEN_BASELINE_SHA}}"
 hook="${P7_LIFECYCLE_HOOK:-}"
 
 [[ "${target_sha}" =~ ^[0-9a-f]{40}$ ]] || fail 'P7_TARGET_SHA must be an explicit full 40-hex source revision'
 [[ "${target_sha}" == "$(git -C "${ROOT_DIR}" rev-parse HEAD)" ]] || fail 'P7_TARGET_SHA does not equal the checked-out target source revision'
-[[ "${baseline_sha}" == "${FROZEN_BASELINE_SHA}" ]] || fail "baseline override is not the accepted P0 ref ${FROZEN_BASELINE_SHA}"
-git -C "${ROOT_DIR}" cat-file -e "${baseline_sha}^{commit}" || fail 'accepted P0 baseline commit is unavailable locally'
 [[ "${run_id}" =~ ^[0-9]{8}T[0-9]{6}Z-p7-[a-z0-9-]+$ ]] || \
   fail 'P7_RUN_ID must match YYYYMMDDTHHMMSSZ-p7-<lowercase-slug>'
 
@@ -96,18 +91,16 @@ run_hook() {
   local event="$1"
   local step="$2"
   [[ -n "${hook}" ]] || return 0
-  "${hook}" "${event}" "${step}" "${run_id}" "${target_sha}" "${baseline_sha}"
+  "${hook}" "${event}" "${step}" "${run_id}" "${target_sha}"
 }
 
 cleanup() {
   local status=$?
   set +e
-  if [[ -n "${baseline_worktree}" ]] && \
-    git -C "${ROOT_DIR}" worktree list --porcelain | grep -Fxq "worktree ${baseline_worktree}"; then
-    git -C "${ROOT_DIR}" worktree remove --force "${baseline_worktree}" >/dev/null
-  fi
   if [[ -n "${tmp_dir}" && -d "${tmp_dir}" ]]; then
-    rm -f -- "${tmp_dir}/pre-unrelated-networks" "${tmp_dir}/post-unrelated-networks"
+    rm -f -- \
+      "${tmp_dir}/pre-unrelated-clusters" "${tmp_dir}/post-unrelated-clusters" \
+      "${tmp_dir}/pre-unrelated-networks" "${tmp_dir}/post-unrelated-networks"
     rmdir "${tmp_dir}" 2>/dev/null || true
   fi
   exit "${status}"
@@ -146,10 +139,16 @@ is_scoped_lifecycle_network() {
     mesh-loop-federation-b02-a | \
     mesh-loop-federation-b02-b | \
     mesh-loop-federation-edge-b02-a | \
-    mesh-loop-federation-edge-b02-b | \
-    mesh-mgmt | mesh-east | mesh-west) return 0 ;;
+    mesh-loop-federation-edge-b02-b) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+snapshot_unrelated_clusters() {
+  while IFS= read -r cluster; do
+    [[ -n "${cluster}" ]] || continue
+    federation_is_target_cluster "${cluster}" || printf '%s\n' "${cluster}"
+  done < <(kind get clusters 2>/dev/null)
 }
 
 snapshot_unrelated_networks() {
@@ -160,10 +159,13 @@ snapshot_unrelated_networks() {
 }
 
 assert_clean_runtime_boundary() {
-  local clusters
+  local cluster
   local network
-  clusters="$(kind get clusters 2>/dev/null | sort)"
-  [[ -z "${clusters}" ]] || fail "clean-room boundary contains Kind clusters: ${clusters//$'\n'/ }"
+  while IFS= read -r cluster; do
+    [[ -n "${cluster}" ]] || continue
+    federation_is_target_cluster "${cluster}" && \
+      fail "clean-room boundary contains target Kind cluster ${cluster}"
+  done < <(kind get clusters 2>/dev/null)
   while IFS= read -r network; do
     [[ -n "${network}" ]] || continue
     if is_scoped_lifecycle_network "${network}"; then
@@ -192,36 +194,20 @@ assert_reproduced_target_boundary() {
     fail 'reproduced secure-revoked evidence state is absent'
 }
 
-run_baseline_cycle() {
-  local prefix="$1"
-  run_step "${prefix}-acceptance-phase00" "${baseline_worktree}" make acceptance-phase00
-  run_step "${prefix}-up" "${baseline_worktree}" make up
-  run_step "${prefix}-demo" "${baseline_worktree}" env MESH_LOOP_SKIP_HOSTS=1 make demo
-  run_step "${prefix}-status" "${baseline_worktree}" env NO_COLOR=1 make status
-  run_step "${prefix}-smoke" "${baseline_worktree}" make smoke
-  run_step "${prefix}-down" "${baseline_worktree}" make down
-  [[ -z "$(git -C "${baseline_worktree}" status --porcelain --untracked-files=all)" ]] || \
-    fail "${prefix} changed the frozen baseline worktree"
-  assert_clean_runtime_boundary
-}
-
 print_plan
 federation_log "P7 run ID: ${run_id}"
 federation_log "Frozen target source: ${target_sha}"
-federation_log "Frozen ambient rollback baseline: ${baseline_sha}"
+federation_log 'Legacy ambient demo status: RETIRED (not executed, validated, preserved as a rollback gate, or required for acceptance)'
 run_hook lifecycle-start p7
 
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mesh-loop-p7-clean-room.XXXXXX")"
-baseline_worktree="${tmp_dir}/baseline"
+snapshot_unrelated_clusters | sort >"${tmp_dir}/pre-unrelated-clusters"
 snapshot_unrelated_networks | sort >"${tmp_dir}/pre-unrelated-networks"
 
+run_step p0-static "${ROOT_DIR}" make federation-p7-static
 run_step prior-target-nuke "${ROOT_DIR}" "${NUKE_SCRIPT}" --confirm-exact-federation-target
 assert_clean_runtime_boundary
 
-run_step baseline-worktree-add "${ROOT_DIR}" git worktree add --detach "${baseline_worktree}" "${baseline_sha}"
-[[ "$(git -C "${baseline_worktree}" rev-parse HEAD)" == "${baseline_sha}" ]] || \
-  fail 'detached baseline worktree did not resolve to the accepted P0 ref'
-run_baseline_cycle baseline-rollback
 evidence_dir="$(federation_state_dir)/evidence/${run_id}"
 mkdir -p "${evidence_dir}"
 chmod 0700 "${evidence_dir}"
@@ -272,6 +258,11 @@ run_hook target-proof-complete p6
 assert_reproduced_target_boundary
 
 snapshot_unrelated_networks | sort >"${tmp_dir}/post-unrelated-networks"
+snapshot_unrelated_clusters | sort >"${tmp_dir}/post-unrelated-clusters"
+if ! cmp -s "${tmp_dir}/pre-unrelated-clusters" "${tmp_dir}/post-unrelated-clusters"; then
+  diff -u "${tmp_dir}/pre-unrelated-clusters" "${tmp_dir}/post-unrelated-clusters" >&2 || true
+  fail 'non-target Kind inventory changed across the clean-room release lifecycle'
+fi
 if ! cmp -s "${tmp_dir}/pre-unrelated-networks" "${tmp_dir}/post-unrelated-networks"; then
   diff -u "${tmp_dir}/pre-unrelated-networks" "${tmp_dir}/post-unrelated-networks" >&2 || true
   fail 'non-target Docker-network inventory changed across the clean-room release lifecycle'
@@ -293,20 +284,27 @@ for artifact in p5-gitops-sequence.tsv p6-effective-state.json p6-guided-probes.
 done
 pre_networks="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/pre-unrelated-networks")"
 post_networks="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/post-unrelated-networks")"
+pre_clusters="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/pre-unrelated-clusters")"
+post_clusters="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${tmp_dir}/post-unrelated-clusters")"
 jq -n \
-  --arg schemaVersion 'mesh-loop.federation.p7-clean-room/v1' \
+  --arg schemaVersion 'mesh-loop.federation.p7-clean-room/v2' \
   --arg runId "${run_id}" --arg targetSha "${target_sha}" \
-  --arg baselineSha "${baseline_sha}" --arg runtimeRevision "${runtime_revision}" \
+  --arg runtimeRevision "${runtime_revision}" \
   --arg startedAt "${started_at}" --arg completedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg hostArchitecture "$(uname -m)" \
+  --argjson preUnrelatedClusters "${pre_clusters}" \
+  --argjson postUnrelatedClusters "${post_clusters}" \
   --argjson preUnrelatedNetworks "${pre_networks}" \
   --argjson postUnrelatedNetworks "${post_networks}" \
   --argjson artifacts "${artifact_records}" \
   '{schemaVersion:$schemaVersion,runId:$runId,targetSha:$targetSha,
-    baselineSha:$baselineSha,runtimeRevision:$runtimeRevision,
+    runtimeRevision:$runtimeRevision,
     startedAt:$startedAt,completedAt:$completedAt,hostArchitecture:$hostArchitecture,
-    priorTargetNuked:true,ambientBaselineReproven:true,p0ThroughP6Reproduced:true,
+    priorTargetNuked:true,targetOnlyCleanRoom:true,p0ThroughP6Reproduced:true,
+    legacyAmbientStatus:"RETIRED",legacyAmbientAcceptanceRequired:false,
     terminalAuthorization:"revoked",targetRetained:true,
+    preUnrelatedClusters:$preUnrelatedClusters,
+    postUnrelatedClusters:$postUnrelatedClusters,
     preUnrelatedNetworks:$preUnrelatedNetworks,
     postUnrelatedNetworks:$postUnrelatedNetworks,artifacts:$artifacts,status:"INCOMPLETE"}' \
   >"${evidence_dir}/lifecycle.pending.json"
@@ -322,6 +320,5 @@ fi
 run_hook lifecycle-complete p7
 rm -f -- "${evidence_dir}/lifecycle.pending.json"
 mv "${evidence_dir}/lifecycle.final.tmp" "${evidence_dir}/lifecycle.json"
-printf 'PASS P7 clean-room lifecycle: prior target state was exactly nuked; ambient baseline %s was restored and re-proven; P0-P6 reproduced at %s; secure-revoked five-cluster target retained; non-target inventory preserved\n' \
-  "${baseline_sha}" \
+printf 'PASS P7 target-only clean-room lifecycle: prior target state was exactly nuked; P0-P6 reproduced at %s; secure-revoked five-cluster target retained; non-target inventory preserved; retired ambient demo was not an acceptance gate\n' \
   "${target_sha}"

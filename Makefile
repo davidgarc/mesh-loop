@@ -250,7 +250,7 @@ federation-p7-upgrade-restore: ## Idempotently restore approved canaries to pinn
 		P7_SOURCE_REVISION="$(P7_SOURCE_REVISION)" \
 		infra/bootstrap/federation/62-upgrade-canary.sh restore
 
-federation-p7-clean-room-plan: ## Print the exact nuke, baseline rollback, and P0-P6 reproduction plan.
+federation-p7-clean-room-plan: ## Print the exact target-only nuke and P0-P6 reproduction plan.
 	@tests/federation/p7-clean-room.sh --plan
 
 federation-acceptance-p7: federation-p7-static ## Execute the confirmed clean-room lifecycle and retain the reproduced target.
@@ -262,7 +262,7 @@ federation-p7-evidence-validate: ## Validate the retained clean-room manifest, s
 federation-down: ## Remove only the exact five federation clusters and networks.
 	$(call run_logged,infra/bootstrap/federation/down.sh)
 
-federation-nuke: ## Remove only federation target runtime state; preserve the ambient baseline.
+federation-nuke: ## Remove only federation target runtime state; preserve all non-target legacy state.
 	$(call run_logged,infra/bootstrap/federation/nuke.sh --confirm-exact-federation-target)
 
 demo-zero-trust: ## Run the zero-trust access-flow demo.

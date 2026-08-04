@@ -33,9 +33,14 @@ federation_require_runtime_cmds
 federation_ensure_docker_running
 
 expected_inventory="$(printf '%s\n' "${FEDERATION_CLUSTERS[@]}" | sort)"
-actual_inventory="$(kind get clusters 2>/dev/null | sort)"
+actual_inventory=''
+while IFS= read -r cluster; do
+  [[ -n "${cluster}" ]] || continue
+  federation_is_target_cluster "${cluster}" && actual_inventory="${actual_inventory}${cluster}"$'\n'
+done < <(kind get clusters 2>/dev/null)
+actual_inventory="$(printf '%s' "${actual_inventory}" | sed '/^$/d' | sort)"
 [[ "${actual_inventory}" == "${expected_inventory}" ]] || \
-  fail "Kind inventory is not exactly the five target clusters; found: ${actual_inventory:-<empty>}"
+  fail "target Kind inventory is not exactly the five required clusters; found: ${actual_inventory:-<empty>}"
 
 expected_networks=''
 for cluster in "${FEDERATION_CLUSTERS[@]}"; do

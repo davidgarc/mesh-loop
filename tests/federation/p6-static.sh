@@ -107,4 +107,4 @@ if rg -n 'resolver [0-9]' "${web_root}/nginx.conf"; then
   fail 'deployed web proxy hard-codes a cluster DNS service address'
 fi
 
-printf 'PASS P6 static: standalone additive portal; immutable ambient baseline; exact domain/workload/trust/grant/evidence models; read-only mgmt RBAC and evidence console\n'
+printf 'PASS P6 static: standalone target portal; retired ambient demo remains out of scope; exact domain/workload/trust/grant/evidence models; read-only mgmt RBAC and evidence console\n'

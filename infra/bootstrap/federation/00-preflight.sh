@@ -23,19 +23,23 @@ kind get clusters 2>/dev/null | sort | sed 's/^/  /' || true
 federation_log 'Current federation-network inventory:'
 docker network ls --format '{{.Name}}' | grep '^mesh-loop-federation-' | sort | sed 's/^/  /' || true
 
-for baseline_cluster in east west; do
-  if federation_kind_cluster_exists "${baseline_cluster}"; then
-    federation_die "baseline cluster ${baseline_cluster} exists; federation startup refuses to mutate the ambient rollback runtime"
-  fi
-done
 if federation_kind_cluster_exists mgmt && ! federation_target_cluster_owned mgmt; then
-  federation_die 'mgmt exists without the federation network marker; treat it as baseline/unknown and stop'
+  federation_die 'mgmt exists without the federation network marker; remove the conflicting retired-demo instance before target startup'
 fi
 
 while IFS= read -r cluster; do
   [[ -n "${cluster}" ]] || continue
-  federation_is_target_cluster "${cluster}" || \
-    federation_die "unexpected Kind cluster ${cluster}; exact federation evidence requires an isolated five-cluster inventory"
+  if federation_is_target_cluster "${cluster}"; then
+    continue
+  fi
+  case "${cluster}" in
+    east | west)
+      federation_log "Ignoring retained retired-demo cluster ${cluster}; it is outside target acceptance"
+      ;;
+    *)
+      federation_die "unexpected non-target Kind cluster ${cluster}; only retained retired-demo east/west are tolerated"
+      ;;
+  esac
 done < <(kind get clusters 2>/dev/null)
 
 target_count=0
@@ -52,7 +56,7 @@ if (( target_count == 0 )); then
       federation_die "stale target network ${network} exists without a complete target; run federation-down"
     fi
   done
-  federation_log 'Preflight passed: clean target start and no ambient baseline clusters detected'
+  federation_log 'Preflight passed: clean target start; retained retired-demo east/west, if present, are out of scope'
   exit 0
 fi
 

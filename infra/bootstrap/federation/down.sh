@@ -11,7 +11,7 @@ federation_ensure_docker_running
 
 federation_log 'Scoped teardown plan (clusters): mgmt b01-a b01-b b02-a b02-b'
 federation_log 'Scoped teardown plan (networks): mesh-loop-federation-mgmt mesh-loop-federation-b01-a mesh-loop-federation-b01-b mesh-loop-federation-b02-a mesh-loop-federation-b02-b mesh-loop-federation-edge-b02-a mesh-loop-federation-edge-b02-b'
-federation_log 'Baseline east/west clusters and mesh-mgmt/mesh-east/mesh-west networks are out of scope'
+federation_log 'Retired legacy east/west clusters and mesh-mgmt/mesh-east/mesh-west networks are out of scope'
 
 rc=0
 for cluster in b02-b b02-a b01-b b01-a mgmt; do

@@ -29,7 +29,7 @@ snapshot_non_target_clusters() {
     if ! federation_is_target_cluster "${cluster}"; then
       printf '%s\n' "${cluster}"
     elif [[ "${cluster}" == 'mgmt' ]] && ! federation_target_cluster_owned mgmt; then
-      # A baseline mgmt cluster is non-target state and must survive unchanged.
+      # A retired-demo/unknown mgmt is non-target state and must survive this target teardown unchanged.
       printf '%s\n' "${cluster}"
     fi
   done < <(kind get clusters 2>/dev/null)

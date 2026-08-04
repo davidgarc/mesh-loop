@@ -2,11 +2,11 @@
 
 # Dedicated constants and helpers for the additive federation profile. This file
 # intentionally does not source infra/lib/common.sh, whose cluster and network
-# names belong to the immutable ambient rollback baseline.
+# names belong to the retired legacy ambient demo and remain outside target commands.
 
 FEDERATION_CLUSTERS=(mgmt b01-a b01-b b02-a b02-b)
 FEDERATION_WORKLOAD_CLUSTERS=(b01-a b01-b b02-a b02-b)
-FEDERATION_BASELINE_CLUSTERS=(mgmt east west)
+FEDERATION_RETIRED_LEGACY_CLUSTERS=(east west)
 FEDERATION_IN_DOMAIN_REMOTE_PAIRS=(b01-a:b01-b b01-b:b01-a b02-a:b02-b b02-b:b02-a)
 FEDERATION_P3_EDGE_OWNERS=(b02-a b02-b)
 
