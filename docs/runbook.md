@@ -218,7 +218,23 @@
 - If a demo URL is unhealthy, run `make status` to see which one. To force a
   re-publish: `infra/bootstrap/demo-links.sh stop && infra/bootstrap/demo-links.sh start`.
 
-## Five-cluster federation target — P7 operator checkpoint
+## Five-cluster federation target — local demo
+
+Mesh Loop is a disposable owner-operated laptop demo. The normal lifecycle is:
+
+```sh
+make federation-demo-reset
+make federation-acceptance-p6
+make federation-down
+```
+
+`federation-demo-reset` removes only the exact five federation clusters, seven
+dedicated networks, and ignored federation state, then rebuilds the target to
+the trust-only denied starting state. `federation-acceptance-p6` drives the
+cross-domain `503 → 403 → 200 → sibling 403 → revoke 403` proof and leaves the
+target revoked. See [the concise demo script](federation-demo-script.md).
+
+## Optional P7 engineering history — not a demo completion gate
 
 This section applies only to the isolated `mgmt`, `b01-a`, `b01-b`, `b02-a`,
 and `b02-b` sidecar target. The earlier ambient phase commands are retired and
@@ -356,5 +372,6 @@ authorization matrices; stored JSON alone cannot satisfy it. Its report records
 the named assertion count and requires zero unknown or missing required
 artifacts. Credential scanning is quiet so rejected content is never echoed.
 
-Until the mixed-version rehearsal, clean-room run, evidence validator, and owner
-sign-off pass, report the federation target as **implementation in progress**.
+The P7 commands above are preserved for engineering diagnosis. Mixed-version
+rehearsal, HA/resilience, rotation, clean-room replay, evidence validation, and
+production-style sign-off are not required to complete or run the local demo.

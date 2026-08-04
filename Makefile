@@ -7,6 +7,7 @@ LOG_DIR := .logs
 	acceptance-phase02 acceptance-phase03 acceptance-phase04 acceptance-phase05 \
 	acceptance-phase06 acceptance-phase07 acceptance-phase08 acceptance-phase09 \
 	acceptance-phase10 acceptance-phase11 federation-preflight federation-up \
+	federation-demo-up federation-demo-reset \
 	federation-pki federation-gitops federation-in-domain federation-status \
 	federation-p3-apply federation-p3-rollback federation-acceptance-p1 \
 	federation-p4-apply federation-p4-rollback federation-acceptance-p2 \
@@ -93,6 +94,18 @@ federation-preflight: ## Validate a clean or complete isolated five-cluster targ
 
 federation-up: ## Create or resume the isolated P2 sidecar multicluster target.
 	$(call run_logged,infra/bootstrap/federation/10-kind.sh && infra/bootstrap/federation/20-pki.sh && infra/bootstrap/federation/30-gitops.sh && infra/bootstrap/federation/40-in-domain-remote-secrets.sh)
+
+federation-demo-up: ## Build the disposable five-cluster demo to its trust-only denied starting state.
+	@$(MAKE) federation-up
+	@$(MAKE) federation-p3-apply
+	@$(MAKE) federation-p4-apply
+	@$(MAKE) federation-management-gitops
+	@$(MAKE) federation-p5-g0
+	@$(MAKE) federation-portal
+
+federation-demo-reset: ## Destroy only the federation target and rebuild the ready local demo.
+	@$(MAKE) federation-nuke
+	@$(MAKE) federation-demo-up
 
 federation-pki: ## Generate and install only the P2 domain and cluster-local PKI.
 	$(call run_logged,infra/bootstrap/federation/20-pki.sh)

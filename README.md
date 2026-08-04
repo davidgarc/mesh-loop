@@ -8,15 +8,33 @@ authorization, and is reconciled through GitOps with Argo CD.
 ## Current State
 
 The canonical `mgmt`, `b01-a`, `b01-b`, `b02-a`, and `b02-b` target is
-implemented and live-proven through the P7 serial mixed-version canary. Final
-technical acceptance is the target-only clean-room P0-P6 reproduction plus its
-live evidence validator; accountable-owner sign-off remains a separate release
-boundary.
+complete for its intended scope: a disposable local laptop demo. Live evidence
+proves separate B01/B02 roots and trust domains, same-domain connectivity,
+B01-to-B02 pass-through with the original SPIFFE principal, and the exact
+`503 → 403 → 200 → sibling 403 → revoke 403` sequence. Production hardening,
+mixed-version canaries, HA/SLO rehearsal, and repeated clean-room validation are
+preserved engineering history, not demo completion gates.
 
 The older three-cluster ambient demo is retired historical material. Its
 `make up`, status, smoke, and restorability are not rollback requirements,
 release blockers, or completion gates for the sidecar target. See
 [Decision 0008](docs/decisions/0008-retire-ambient-release-gate.md).
+
+## Five-cluster local demo
+
+```sh
+# Destructive only to the five-cluster federation target and its dedicated state:
+make federation-demo-reset
+
+# Drive the complete cross-domain proof and leave access revoked:
+make federation-acceptance-p6
+
+# Tear down only the federation target:
+make federation-down
+```
+
+For the short operator narrative and expected outcomes, use the
+[five-cluster demo script](docs/federation-demo-script.md).
 
 ## Prerequisites
 
@@ -104,7 +122,7 @@ The historical lifecycle was:
   specification, demo script, runbook, decisions, and build log.
 
 The three-cluster ambient environment is retired and is not a rollback target.
-The implemented five-cluster sidecar target and its target-only completion
+The implemented five-cluster sidecar target and its local-demo completion
 contract are defined in the
 [canonical implementation specification](docs/mesh-loop-implementation-spec.md).
 

@@ -6,10 +6,14 @@
   is the controlling architecture, implementation sequence, acceptance contract,
   and ownership model for the five-cluster sidecar target.
 
-The isolated target is implemented and live-proven through the P7 serial
-mixed-version canary, but it is not release-accepted. The target-only clean-room
-lifecycle, final evidence validation, and owner sign-off remain blocking. Spike
-4 is feasibility evidence, not product acceptance.
+The isolated target is complete as a disposable local laptop demo. Its required
+five-cluster identity/trust/authorization matrix is live-proven through P6.
+P7 canary, HA/resilience, rotation, and clean-room artifacts are retained for
+engineering reference but are not completion or release gates for this scope.
+Spike 4 remains feasibility provenance rather than target acceptance.
+
+- [Five-cluster local demo script](federation-demo-script.md) gives the reset,
+  proof, and teardown commands.
 
 ## Retired legacy demo
 
@@ -29,6 +33,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Local-demo completion decision](evidence/federation/20260804-local-demo-complete/summary.md)
+  maps the owner-approved completion bar to the accepted P1-P6 evidence and
+  retained live target.
 - [Target-only terminal-revision validator failure](evidence/federation/20260804T205725Z-p7-target-clean-room-validator-failed/summary.md)
   records a passed lifecycle whose separate validator rejected the stale
   bootstrap Git revision in its manifest. It is not an acceptance result.
@@ -52,8 +59,8 @@ explicitly approved retirement cleanup.
   read-only upgrade preflight.
 - [P7 mixed-version upgrade canary](evidence/federation/20260804T183000Z-p7-upgrade-canary/summary.md)
   records the safe first-attempt diagnosis, fail-closed correction, accepted
-  serial canaries, exact peer identities, and final `1.30.3` restoration. It
-  explicitly remains blocked on clean-room reproduction and final sign-off.
+  serial canaries, exact peer identities, and final `1.30.3` restoration. It is
+  preserved optional engineering evidence, not a local-demo gate.
 
 ## Decision records and history
 

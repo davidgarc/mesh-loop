@@ -1,13 +1,19 @@
 # Mesh Loop canonical implementation specification
 
-Status: **approved implementation target; not yet implemented**
+Status: **implemented and accepted for the disposable local-demo scope**
 
-Date: 2026-08-02
+Date: 2026-08-04
 
 Authority: this document is the canonical specification for the next Mesh Loop
 architecture. If an older decision report, spike, demo document, or manifest
 conflicts with it, this document controls the implementation target. Changes to
 the locked architecture require a new decision record and owner approval.
+
+Operational scope: Mesh Loop is a disposable laptop demo operated directly by
+its owner, not a production service-mesh deployment. The production-style P7
+rotation, canary, HA/resilience, and clean-room material remains in this document
+as optional engineering history. It is not part of the completion bar in
+section 16.
 
 ## 1. Executive decision
 
@@ -51,7 +57,7 @@ Three states must remain visibly different:
 | --- | --- | --- |
 | Retired historical demo | The repository at `2228362abe9a8c14995b299fffe6e5f58bae6c56` implements a three-cluster ambient demo with `mgmt`, `east`, and `west`. | It is not B01/B02 federation, not the five-cluster target, and not a release or rollback gate. |
 | Spike 4 feasibility proof | A disposable Istio `1.30.3` / Kubernetes `1.35.0` two-cluster fixture preserved the exact B01 workload principal through B02 `AUTO_PASSTHROUGH :15443`; its validator passed `33/33`. | It is not current product implementation, five-cluster proof, lifecycle proof, portal proof, or an upgrade guarantee. |
-| Target implementation | This document defines the approved five-cluster architecture, gates, ownership, and file layout. | It is not complete until every required runtime and operational gate records accepted evidence. |
+| Target implementation | The five-cluster local demo implements the architecture and the required identity/trust/authorization matrix. | It is not a production deployment, SLO claim, or requirement to repeat optional P7 rehearsals. |
 
 The pre-Spike-4 [federation decision report](https://github.com/davidgarc/mesh-loop/blob/3c7cedb4ee9c214a303029d74c9ef720d750dafb/docs/decisions/0007-mesh-loop-federation-spike-decision-report.md)
 remains authoritative evidence for the negative ambient results and the
@@ -359,9 +365,9 @@ a mandatory stop condition, not an invitation to weaken an invariant.
 | 3 | Install sidecar-only, two-cluster multicluster meshes inside each domain. | WP2 | Same-domain cross-cluster calls succeed for B01 and B02; exact workload IDs persist; no ambient components; remote-secret boundary scan passes. | Any cross-domain remote secret, ambient component, wrong trust domain, or same-domain identity loss: tear down target and fix profile. | Mesh Platform |
 | 4 | Add bilateral bound public roots, B02 exports/Gateways, and B01 imports. | WP3 | Desired/reconciled/effective bundle fingerprints; exact import/export match; B02 Gateways are pass-through; no-bundle call fails TLS. | SDS lacks the foreign root, a root is unbound/aliased, Gateway terminates TLS, or B01 uses B02 API discovery: remove import and foreign bundles, confirm local-only roots, stop. | Mesh Platform + PKI/Security |
 | 5 | Add B02-owned authorization and run the full five-cluster proof. | WP4 | Trust-only `403`, exact-principal `200`, sibling `403`, revoke `403`, reverse denied, both B02 clusters identified, cleanup inventory matches. This is the **PLATFORM-PROVEN** milestone. | Wrong principal succeeds, exact principal is not observed at B02, revocation remains stale after bounded convergence, or destination proof is ambiguous: delete exact allow, remove import/bundles, stop. | B02 Service Owner + Release/QA |
-| 6 | Prove bundle/intermediate rotation, emergency revocation, upgrade, and recovery. | WP5 | Overlap rotation and removal evidence; one-cluster-at-a-time issuer rotation; version-skew matrix; rollback rehearsal. | Any rotation or upgrade creates an unbounded allow, identity substitution, or unrecoverable outage: restore previous desired revision and trust overlap, or recreate target; no portal work. | PKI/Security + Mesh Platform + Release/QA |
-| 7 | Add the narrow portal workflow. | WP6 | Portal shows desired/reconciled/effective separately, exact identities/fingerprints/revisions, owner approvals, probes, and revoke. API/build/E2E and live mesh tests pass. | Portal can bypass B02 ownership, handle private keys, claim success without effective proof, or create reverse access: disable/remove the federation feature and retain direct GitOps operation. | Portal + B02 Service Owner |
-| 8 | Release and document target recovery. | WP7 | Full target-only clean-room run, retained evidence index, runbook, validator result, and owner sign-off. | Any required evidence is missing or version/environment differs from the accepted matrix: do not promote the target. | Product/Architecture + Release/QA |
+| 6 | Optional rotation, emergency, upgrade, and recovery rehearsal. | WP5 | Retained engineering evidence when the owner chooses to run it. | A failure blocks only that optional rehearsal; restore the disposable target or rebuild it. It does not revoke local-demo completion. | Owner |
+| 7 | Add the narrow portal workflow. | WP5 | Portal shows desired/reconciled/effective separately, exact identities, probes, and revoke. | If the portal misstates effective state, disable it and use the direct GitOps demo path. | Owner |
+| 8 | Optional clean-room/evidence-validator rehearsal. | WP5 or WP7 | Retained diagnostic evidence when explicitly requested. | A failure blocks only a clean-room/validator claim, not the disposable local demo. | Owner |
 
 ### 8.1 Package-specific requirements
 
@@ -524,15 +530,16 @@ semantic gate.
 | R09 | Exact allow | Only the canonical B01 caller receives `200`. | B02-only body, serving-cluster marker, B02 sidecar peer identity, exact RBAC filter. |
 | R10 | Sibling identity | B01 sibling receives `403`. | Sibling leaf SAN and B02 RBAC denial. |
 | R11 | Both B01 sources | Approved identity from `b01-a` and `b01-b` succeeds without identity change. | Source/destination cluster matrix and the same full SPIFFE principal. |
-| R12 | Both B02 destinations | Accepted calls reach `b02-a` and `b02-b`; loss of one destination does not select a B01-local endpoint. | Cluster-marked bodies, endpoint/config dump, bounded failure/failover result. |
+| R12 | Both B02 destinations | Accepted calls reach `b02-a` and `b02-b`. | Cluster-marked bodies and endpoint/config dump. |
 | R13 | Gateway inspection | `15443` is pass-through on both B02 gateways. | `tls_inspector`, encoded SNI match, `tcp_proxy`; no `DownstreamTlsContext` or listener SDS credential. |
 | R14 | Revoke | After effective listener convergence, the original caller returns `403`. | Desired deletion, Argo revision, principal absent from listener, final denial. |
 | R15 | Reverse probe | B02-to-B01 is denied or unroutable. | No B01 export/import pair and no reverse policy; negative probe result. |
-| R16 | Target-only clean-room replay | The exact target is nuked and P0-P6 are reproduced from the pinned source into the retained secure-revoked state. | Target lifecycle manifest passes; pre/post non-target inventories match; validator reports zero missing or unknown required evidence. |
+| R16 | Optional clean-room replay | The exact target may be rebuilt for engineering diagnosis. | Optional lifecycle evidence; not a local-demo completion gate. |
 
-Every live row is blocking. Retries may wait for a documented bounded
-reconciliation interval, but they may not rewrite policy, relax identity, add an
-alias, or substitute gateway identity to obtain green output.
+The local-demo completion rows are R01-R11, R12 without failover, R13, and R14.
+R15 is a useful negative control. R16 and production-style rotation, upgrade,
+HA, custody, or SLO rehearsals are optional. No proof may rewrite policy, relax
+identity, add an alias, or substitute gateway identity to obtain green output.
 
 ## 11. Portal sequencing and contract
 
@@ -698,25 +705,24 @@ release promotion.
 
 Mesh Loop implements this specification only when:
 
-1. all locked invariants and CI gates pass;
-2. R01 through R16 pass in one clean evidence-bearing five-cluster run;
-3. root/intermediate rotation, emergency revocation, upgrade, and rollback are
-   live-proven;
-4. `mgmt` is proven control-only and free of workload issuer private material;
-5. B02 observes and authorizes the exact original B01 workload principal through
+1. the all-sidecar `mgmt`, `b01-a`, `b01-b`, `b02-a`, and `b02-b` topology is
+   runnable on the owner's laptop;
+2. B01 and B02 use distinct roots, mesh IDs, and SPIFFE trust domains, and each
+   domain has working same-domain connectivity;
+3. B02 observes and authorizes the exact original B01 workload principal through
    non-terminating B02 Gateways in both B02 clusters;
-6. wrong identity, revoke, and reverse-direction cases fail as specified;
-7. the portal, if enabled, follows the accepted platform proof and preserves
-   destination ownership plus desired/reconciled/effective state separation;
-8. the evidence summary is complete, sanitized, validator-approved, and signed
-   off by the accountable owners; and
-9. the five-cluster target can be recreated from its pinned source in a
-   target-only clean room with zero missing or unknown required evidence.
+4. the observed sequence is local-roots TLS failure, foreign bundle/no allow
+   `403`, exact principal `200`, sibling `403`, and revoked principal `403`;
+5. basic secret hygiene holds: no private key is committed to source/runtime Git
+   or placed on `mgmt`;
+6. `make federation-down`, `make federation-demo-reset`, and
+   `make federation-demo-up` provide the deterministic disposable lifecycle; and
+7. the concise local demo script and accepted P1-P6 evidence are retained.
 
 The retired three-cluster ambient demo is historical evidence only. Its runtime
 health and restorability are intentionally excluded from this definition of
 done.
 
-Until then, report the five-cluster architecture as **target implementation in
-progress**. Report Spike 4 only as **proof of feasibility in its tested
-disposable fixture**.
+Report the five-cluster architecture as **complete for the disposable local-demo
+scope**. Do not describe it as a production service-mesh deployment. Report
+Spike 4 only as **proof of feasibility in its tested disposable fixture**.
