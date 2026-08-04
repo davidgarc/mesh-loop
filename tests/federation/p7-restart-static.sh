@@ -22,6 +22,7 @@ for required in \
   'federation_connect_p3_edge_networks' \
   'ISTIO_MULTIROOT_MESH' \
   'PROXY_CONFIG_XDS_AGENT' \
+  'deployment/istio-eastwestgateway' \
   'p7-rotation-matrix.sh" post-old-root-removal' \
   'tests/federation/management-gitops.sh' \
   'runtime Git changed after restart proof' \

@@ -91,9 +91,9 @@ wait_for_cluster_stack() {
   local context="kind-${cluster}"
   federation_wait_for_cluster_ready "${cluster}"
   kubectl --context "${context}" -n istio-system rollout status deployment/istiod --timeout=300s >/dev/null
-  kubectl --context "${context}" -n istio-system rollout status deployment/eastwestgateway --timeout=300s >/dev/null
-  kubectl --context "${context}" -n checkout rollout status deployment --all --timeout=300s >/dev/null
-  kubectl --context "${context}" -n checkout-wrong rollout status deployment --all --timeout=300s >/dev/null
+  kubectl --context "${context}" -n istio-system rollout status deployment/istio-eastwestgateway --timeout=300s >/dev/null
+  kubectl --context "${context}" -n checkout wait --for=condition=Available deployment --all --timeout=300s >/dev/null
+  kubectl --context "${context}" -n checkout-wrong wait --for=condition=Available deployment --all --timeout=300s >/dev/null
 }
 
 assert_live_sidecar_flags() {
