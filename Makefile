@@ -22,7 +22,7 @@ LOG_DIR := .logs
 	federation-p7-rotation-retire federation-p7-rotation-restore-ttl \
 	federation-p7-rotation-recover-ttl \
 	federation-p7-rotation-rollback federation-p7-emergency-revoke \
-	federation-p7-emergency-recover federation-p7-upgrade-plan \
+	federation-p7-emergency-recover federation-p7-restart federation-p7-upgrade-plan \
 	federation-p7-clean-room-plan federation-acceptance-p7 \
 	federation-down federation-nuke
 
@@ -187,6 +187,7 @@ federation-acceptance-p6: ## Drive and prove the revision-bound portal sequence;
 
 federation-p7-static: ## Validate P7 rotation, upgrade-plan, and clean-room lifecycle source.
 	@tests/federation/p7-rotation-static.sh
+	@tests/federation/p7-restart-static.sh
 	@tests/federation/p7-upgrade-static.sh
 	@tests/federation/p7-clean-room-static.sh
 
@@ -222,6 +223,11 @@ federation-p7-emergency-revoke: ## With a stale grant, remove bilateral roots an
 
 federation-p7-emergency-recover: ## Recover the exact pre-incident relationship and prove the stale grant.
 	@FEDERATION_P7_AUTHZ_EXPECTATION=grant FEDERATION_P7_MATRIX_HOOK="$(CURDIR)/tests/federation/p7-rotation-matrix.sh" infra/bootstrap/federation/60-rotation.sh emergency-recover "$(P7_ROTATION_ID)"
+
+federation-p7-restart: ## Serially restart B01 source nodes and prove HA plus the full rotated-root matrix.
+	@FEDERATION_P7_AUTHZ_EXPECTATION=revoked P7_ROTATION_ID="$(P7_ROTATION_ID)" \
+		P7_RUNTIME_REVISION="$(P7_RUNTIME_REVISION)" P7_SOURCE_REVISION="$(P7_SOURCE_REVISION)" \
+		tests/federation/p7-restart.sh
 
 federation-p7-upgrade-plan: ## Validate and print the inert supported-version canary plan.
 	@infra/bootstrap/federation/61-upgrade.sh plan
