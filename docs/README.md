@@ -29,6 +29,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Target-only post-restart generation failure](evidence/federation/20260804T210000Z-p7-target-clean-room-failed/summary.md)
+  records the stale pod-generation race and the strengthened stable-generation
+  webhook gate. It is not an acceptance result.
 - [Target-only clean-room failed run](evidence/federation/20260804T200000Z-p7-target-clean-room-failed/summary.md)
   records the fail-closed MetalLB webhook readiness race after P2 restart and
   the required bounded recovery gate. It is not an acceptance result.

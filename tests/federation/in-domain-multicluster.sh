@@ -88,28 +88,59 @@ wait_for_ha_endpoint_count() {
   fail "${source} HA EDS did not converge to ${expected} endpoint state"
 }
 
-wait_for_metallb_webhook() {
+metallb_ready_container_ids() {
   local cluster="$1"
   local context
+  context="$(federation_kind_context "${cluster}")"
+  kubectl --context "${context}" --request-timeout=10s -n metallb-system \
+    get pods -l 'component in (controller,speaker)' -o json | jq -r '
+      def ready_id($component):
+        [.items[] | select(.metadata.labels.component == $component)
+          | .status.containerStatuses[]? | select(.ready == true) | .containerID]
+        | if length == 1 then .[0] else "" end;
+      [ready_id("controller"), ready_id("speaker")] | @tsv'
+}
+
+wait_for_metallb_webhook() {
+  local cluster="$1"
+  local before_controller_id="$2"
+  local before_speaker_id="$3"
+  local context
   local manifest
+  local ids
+  local controller_id
+  local speaker_id
+  local stable_controller_id=''
+  local stable_speaker_id=''
+  local stable_successes=0
   context="$(federation_kind_context "${cluster}")"
   manifest="${ROOT_DIR}/gitops/federation/platform/${cluster}/metallb-pool.yaml"
 
-  kubectl --context "${context}" -n metallb-system \
-    rollout status deployment/controller --timeout=240s >/dev/null
-  kubectl --context "${context}" -n metallb-system \
-    rollout status daemonset/speaker --timeout=240s >/dev/null
-  for _ in {1..30}; do
-    # A Ready node and even a reconciled Deployment status can precede the
-    # validating webhook accepting TLS after a full cluster-container restart.
-    # Server-side dry-run invokes the real webhook without mutating the pool.
-    if kubectl --context "${context}" --request-timeout=10s \
-      apply --dry-run=server -f "${manifest}" >/dev/null 2>&1; then
-      return 0
+  for _ in {1..60}; do
+    ids="$(metallb_ready_container_ids "${cluster}" 2>/dev/null)" || ids=''
+    IFS=$'\t' read -r controller_id speaker_id <<<"${ids}"
+    if [[ -n "${controller_id}" && -n "${speaker_id}" && \
+      "${controller_id}" != "${before_controller_id}" && \
+      "${speaker_id}" != "${before_speaker_id}" ]] && \
+      kubectl --context "${context}" --request-timeout=10s \
+        apply --dry-run=server -f "${manifest}" >/dev/null 2>&1; then
+      if [[ "${controller_id}" == "${stable_controller_id}" && \
+        "${speaker_id}" == "${stable_speaker_id}" ]]; then
+        stable_successes=$((stable_successes + 1))
+      else
+        stable_controller_id="${controller_id}"
+        stable_speaker_id="${speaker_id}"
+        stable_successes=1
+      fi
+      (( stable_successes >= 3 )) && return 0
+    else
+      stable_controller_id=''
+      stable_speaker_id=''
+      stable_successes=0
     fi
-    sleep 2
+    sleep 5
   done
-  fail "${cluster} MetalLB validating webhook did not recover after cluster restart"
+  fail "${cluster} MetalLB post-restart pod generation and validating webhook did not stabilize"
 }
 
 probe_exact_endpoint() {
@@ -249,6 +280,10 @@ for lost in b01-a b02-a; do
   namespace="$(federation_cluster_app_namespace "${source}")"
   app="$(federation_cluster_app_name "${source}")"
   federation_target_cluster_owned "${lost}" || fail "${lost} is not provably federation-owned before failover"
+  metallb_ids_before="$(metallb_ready_container_ids "${lost}")"
+  IFS=$'\t' read -r metallb_controller_id_before metallb_speaker_id_before <<<"${metallb_ids_before}"
+  [[ -n "${metallb_controller_id_before}" && -n "${metallb_speaker_id_before}" ]] || \
+    fail "${lost} MetalLB pod generation is not Ready before cluster loss"
   wait_for_ha_endpoint_count "${source}" two 30
   stopped_clusters+=("${lost}")
   docker stop "$(federation_expected_node_container "${lost}")" >/dev/null
@@ -271,7 +306,7 @@ for lost in b01-a b02-a; do
   federation_start_cluster_container "${lost}"
   federation_wait_for_cluster_ready "${lost}"
   lost_context="$(federation_kind_context "${lost}")"
-  wait_for_metallb_webhook "${lost}"
+  wait_for_metallb_webhook "${lost}" "${metallb_controller_id_before}" "${metallb_speaker_id_before}"
   kubectl --context "${lost_context}" -n istio-system rollout status deployment/istiod --timeout=240s >/dev/null
   kubectl --context "${lost_context}" -n "${namespace}" rollout status "deployment/${app}" --timeout=240s >/dev/null
   wait_for_ha_endpoint_count "${source}" two 120
