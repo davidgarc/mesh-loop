@@ -570,6 +570,22 @@ assert_cluster_proxy_ttl() {
   done
 }
 
+render_runtime_proxy_ttl() {
+  local cluster="$1"
+  local ttl="$2"
+  local path="clusters/${cluster}/40-p5-negative-callers.yaml"
+  local file="${worktree}/${path}"
+  p7_runtime_path_allowed ttl "${path}" || federation_die 'unsafe rehearsal-TTL runtime path'
+  [[ -f "${file}" && ! -L "${file}" ]] || \
+    federation_die "${cluster} negative-caller runtime manifest is absent or a symlink"
+  P7_SECRET_TTL="${ttl}" yq eval -i \
+    '(select(.kind == "Deployment") | .spec.template.metadata.annotations."proxy.istio.io/config") |=
+      (from_json | .proxyMetadata = ((.proxyMetadata // {}) + {"SECRET_TTL":strenv(P7_SECRET_TTL)}) | to_json)' \
+    "${file}"
+  [[ "$(yq eval -N -r 'select(.kind == "Deployment") | .spec.template.metadata.annotations."proxy.istio.io/config" | from_json | .proxyMetadata.SECRET_TTL' "${file}" | sort -u)" == "${ttl}" ]] || \
+    federation_die "${cluster} runtime proxy TTL render is not exact"
+}
+
 shorten_demo_ttl() {
   local ttl="${FEDERATION_P7_REHEARSAL_TTL:-10m}"
   local ttl_minutes
@@ -583,6 +599,8 @@ shorten_demo_ttl() {
   local namespace
   local deployment
   local annotation
+  local runtime_base_revision
+  local runtime_revision
   local status_file="${ttl_dir}/status"
   local annotations_file="${ttl_dir}/proxy-annotations.jsonl"
   [[ "${ttl}" =~ ^([5-9]|1[0-5])m$ ]] || \
@@ -614,6 +632,8 @@ shorten_demo_ttl() {
   done
   [[ "$(wc -l <"${annotations_file}" | tr -d ' ')" == 10 ]] || \
     federation_die 'did not capture the exact ten B01 proxy annotation baselines'
+  runtime_base_revision="$(federation_gitops_current_revision)"
+  printf '%s\n' "${runtime_base_revision}" >"${ttl_dir}/runtime-base-revision"
   for cluster in "${P7_B01_CLUSTERS[@]}"; do
     current="$(kubectl --context "kind-${cluster}" -n istio-system get deployment istiod -o json | \
       jq -r '[.spec.template.spec.containers[] | select(.name == "discovery") | .env[]? | select(.name == "DEFAULT_WORKLOAD_CERT_TTL") | .value] | first // ""')"
@@ -625,6 +645,9 @@ shorten_demo_ttl() {
       "DEFAULT_WORKLOAD_CERT_TTL=${ttl}" "MAX_WORKLOAD_CERT_TTL=${ttl}" >/dev/null
     kubectl --context "kind-${cluster}" -n istio-system rollout status deployment/istiod \
       --timeout=240s >/dev/null
+    render_runtime_proxy_ttl "${cluster}" "${ttl}"
+    runtime_revision="$(commit_runtime ttl "p7 ${operation_id}: set ${cluster} bounded proxy certificate TTL")"
+    printf '%s %s\n' "${cluster}" "${runtime_revision}" >>"${ttl_dir}/runtime-revisions"
     for nsdep in $(b01_proxy_deployments); do
       namespace="${nsdep%/*}"
       deployment="${nsdep#*/}"
@@ -640,7 +663,8 @@ shorten_demo_ttl() {
   done
   printf '%s\n' "${ttl}" >"${ttl_dir}/ttl"
   printf '%s\n' shortened >"${status_file}"
-  chmod 0600 "${annotations_file}" "${ttl_dir}/short-leaf-maxima" "${ttl_dir}/ttl" "${status_file}"
+  chmod 0600 "${annotations_file}" "${ttl_dir}/runtime-base-revision" \
+    "${ttl_dir}/runtime-revisions" "${ttl_dir}/short-leaf-maxima" "${ttl_dir}/ttl" "${status_file}"
   federation_log "P7 Kind-only rehearsal TTL ${ttl} is effective on all active B01 workload and gateway leaves"
 }
 
@@ -659,7 +683,11 @@ restore_demo_ttl() {
   local deployment
   local original
   local annotations_file="${ttl_dir}/proxy-annotations.jsonl"
-  [[ -s "${status_file}" && -s "${ttl_dir}/ttl" && -s "${annotations_file}" ]] || \
+  local runtime_base_revision
+  local runtime_revision
+  local path
+  [[ -s "${status_file}" && -s "${ttl_dir}/ttl" && -s "${annotations_file}" && \
+    -s "${ttl_dir}/runtime-base-revision" ]] || \
     federation_die 'rehearsal-TTL state is absent; shorten it first'
   if [[ "$(<"${status_file}")" == restored ]]; then
     federation_log "P7 rehearsal TTL ${operation_id} is already restored"
@@ -687,6 +715,19 @@ restore_demo_ttl() {
       DEFAULT_WORKLOAD_CERT_TTL- MAX_WORKLOAD_CERT_TTL- >/dev/null
     kubectl --context "kind-${cluster}" -n istio-system rollout status deployment/istiod \
       --timeout=240s >/dev/null
+  done
+  runtime_base_revision="$(<"${ttl_dir}/runtime-base-revision")"
+  [[ "${runtime_base_revision}" =~ ^[0-9a-f]{40}$ ]] || \
+    federation_die 'rehearsal-TTL runtime base revision is invalid'
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
+    path="clusters/${cluster}/40-p5-negative-callers.yaml"
+    p7_runtime_path_allowed ttl "${path}" || federation_die 'unsafe rehearsal-TTL restore path'
+    federation_git -C "${worktree}" show "${runtime_base_revision}:${path}" >"${worktree}/${path}"
+  done
+  runtime_revision="$(commit_runtime ttl "p7 ${operation_id}: restore normal proxy certificate TTL")"
+  printf '%s\n' "${runtime_revision}" >"${ttl_dir}/runtime-restore-revision"
+  chmod 0600 "${ttl_dir}/runtime-restore-revision"
+  for cluster in "${P7_B01_CLUSTERS[@]}"; do
     for nsdep in $(b01_proxy_deployments); do
       namespace="${nsdep%/*}"
       deployment="${nsdep#*/}"

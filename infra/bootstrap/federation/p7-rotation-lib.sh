@@ -67,6 +67,8 @@ p7_runtime_path_allowed() {
   case "${scope}:${path}" in
     rotation:clusters/b02-a/10-p4-mesh-config.yaml | \
       rotation:clusters/b02-b/10-p4-mesh-config.yaml | \
+      ttl:clusters/b01-a/40-p5-negative-callers.yaml | \
+      ttl:clusters/b01-b/40-p5-negative-callers.yaml | \
       relationship:clusters/b01-a/10-p4-mesh-config.yaml | \
       relationship:clusters/b01-b/10-p4-mesh-config.yaml | \
       relationship:clusters/b02-a/10-p4-mesh-config.yaml | \

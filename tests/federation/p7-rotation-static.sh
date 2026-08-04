@@ -79,6 +79,11 @@ if p7_runtime_path_allowed rotation clusters/b01-a/10-p4-mesh-config.yaml; then
 fi
 p7_runtime_path_allowed rotation clusters/b02-a/10-p4-mesh-config.yaml ||
   fail 'rotation scope rejected exact B02 validator path'
+if p7_runtime_path_allowed ttl clusters/b02-a/40-p5-negative-destination.yaml; then
+  fail 'TTL scope accepted a B02 manifest'
+fi
+p7_runtime_path_allowed ttl clusters/b01-a/40-p5-negative-callers.yaml ||
+  fail 'TTL scope rejected the exact B01-A caller manifest'
 if p7_runtime_path_allowed relationship clusters/b02-a/50-p5-pricing-exact-allow.yaml; then
   fail 'relationship scope accepted an authorization mutation'
 fi
@@ -149,6 +154,12 @@ grep -Fq 'oldLeafMaxNotAfterEpoch' "${rotation}" ||
   fail 'old leaf lifetime is not a retirement gate'
 grep -Fq 'DEFAULT_WORKLOAD_CERT_TTL' "${rotation}" ||
   fail 'bounded demo TTL issuance path is absent'
+grep -Fq 'MAX_WORKLOAD_CERT_TTL' "${rotation}" ||
+  fail 'bounded demo maximum certificate TTL is absent'
+grep -Fq 'SECRET_TTL' "${rotation}" ||
+  fail 'bounded Istio-agent certificate request TTL is absent'
+grep -Fq '40-p5-negative-callers.yaml' "${rotation}" ||
+  fail 'Argo-owned caller TTL reconciliation is absent'
 grep -Fq 'max_epoch >= now + 20 * 60 * 60' "${rotation}" ||
   fail 'normal certificate lifetime restoration is not proved'
 grep -Fq 'deployment/istio-eastwestgateway' "${rotation}" ||
