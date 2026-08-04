@@ -6,10 +6,10 @@
   is the controlling architecture, implementation sequence, acceptance contract,
   and ownership model for the five-cluster sidecar target.
 
-The isolated target is implemented and live-proven through the P7 upgrade
-preflight, but it is not release-accepted. The approval-gated mixed-version
-canary, clean-room lifecycle, final evidence validation, and owner sign-off
-remain blocking. Spike 4 is feasibility evidence, not product acceptance.
+The isolated target is implemented and live-proven through the P7 serial
+mixed-version canary, but it is not release-accepted. The clean-room lifecycle,
+final evidence validation, and owner sign-off remain blocking. Spike 4 is
+feasibility evidence, not product acceptance.
 
 ## Current rollback baseline
 
@@ -25,7 +25,11 @@ intermediate version of the five-cluster sidecar target.
 
 - [P7 resilience and upgrade preflight](evidence/federation/20260804T173706Z-p7-upgrade-preflight/summary.md)
   records the accepted rotation, emergency recovery, restart rehearsal, and
-  read-only upgrade preflight. It explicitly remains release-blocked.
+  read-only upgrade preflight.
+- [P7 mixed-version upgrade canary](evidence/federation/20260804T183000Z-p7-upgrade-canary/summary.md)
+  records the safe first-attempt diagnosis, fail-closed correction, accepted
+  serial canaries, exact peer identities, and final `1.30.3` restoration. It
+  explicitly remains blocked on clean-room reproduction and final sign-off.
 
 ## Decision records and history
 
