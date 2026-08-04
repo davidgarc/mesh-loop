@@ -3,11 +3,17 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 planner="${ROOT_DIR}/infra/bootstrap/federation/61-upgrade.sh"
+runner="${ROOT_DIR}/infra/bootstrap/federation/62-upgrade-canary.sh"
+matrix="${ROOT_DIR}/tests/federation/p7-upgrade-matrix.sh"
 
 fail() { printf 'FAIL P7 upgrade static: %s\n' "$*" >&2; exit 1; }
 
 [[ -f "${planner}" ]] || fail '61-upgrade.sh is absent'
+[[ -f "${runner}" && ! -L "${runner}" ]] || fail '62-upgrade-canary.sh is absent or a symlink'
+[[ -f "${matrix}" && ! -L "${matrix}" ]] || fail 'upgrade matrix is absent or a symlink'
 bash -n "${planner}" || fail 'planner has invalid Bash syntax'
+bash -n "${runner}" || fail 'live runner has invalid Bash syntax'
+bash -n "${matrix}" || fail 'upgrade matrix has invalid Bash syntax'
 bash -n "${BASH_SOURCE[0]}" || fail 'static test has invalid Bash syntax'
 
 validate_output="$("${planner}" validate)" || fail 'source validation failed'
@@ -24,6 +30,9 @@ for literal in \
   'Canary b02-a only' \
   'Forward b01-a to pinned 1.30.3' \
   'Forward b02-a to pinned 1.30.3' \
+  'existing gateway Helm release is switched in' \
+  'Service UID, ClusterIP, and LoadBalancer IP may not change' \
+  'Execution boundary' \
   'Rollback commands (data only' \
   'ISTIO_MULTIROOT_MESH=true' \
   'PROXY_CONFIG_XDS_AGENT=true' \
@@ -37,6 +46,48 @@ for literal in \
   'full matrix'; do
   grep -Fq "${literal}" <<<"${plan_output}" || fail "plan omits: ${literal}"
 done
+
+for required in \
+  "approval_contract='I-approve-live-p7-mixed-version-canary-20260804'" \
+  'canary_order=(b01-a b02-a)' \
+  'render_effective_mesh_overlay' \
+  'istiod-${adjacent_revision}.istio-system.svc:15012' \
+  'expected_pinned_sha' \
+  'chart metadata does not match' \
+  'assert_service_stable' \
+  'assert_canary_resources_absent' \
+  'adjacent Istiod Helm uninstall failed' \
+  'install_canary b01-a' \
+  "run_matrix 'b01-a'" \
+  'install_canary b02-a' \
+  "run_matrix 'b01-a b02-a'" \
+  'restore_cluster b01-a' \
+  "run_matrix 'b02-a'" \
+  'restore_cluster b02-a' \
+  'rollback_on_error' \
+  'recovered-after-failure' \
+  'P7_ACTIVE_CANARIES' \
+  'assert_xds_association' \
+  'proxy-status' \
+  'default-deny=effective' \
+  'probe-bound B02 destination-sidecar route evidence' \
+  'PASS P7 live upgrade'; do
+  grep -Fq "${required}" "${runner}" "${matrix}" || fail "operational contract omits: ${required}"
+done
+
+set +e
+approval_refusal="$(${runner} rehearse 2>&1)"
+approval_status=$?
+set -e
+[[ "${approval_status}" == 65 ]] || fail 'live rehearsal without approval was not refused with status 65'
+grep -Fq 'explicit approval token is absent' <<<"${approval_refusal}" || fail 'approval refusal is not explicit'
+
+if rg -n '^[[:space:]]*(docker|kind)([[:space:]]|$)|kubectl[^\n]*(apply|delete|patch|set env)|git[[:space:]]+(commit|push)|helm[[:space:]]+install[[:space:]]+istio-base' "${runner}"; then
+  fail 'live runner contains an out-of-scope topology, desired-state, or base-CRD mutation'
+fi
+if rg -n 'cacerts|root-key\.pem|ca-key\.pem|trustDomainAliases|pricing-allow-exact-b01-checkout.*(apply|delete)' "${runner}"; then
+  fail 'live runner can mutate issuer material, trust aliases, or workload authorization'
+fi
 
 [[ "$(rg -c '^  1\.(29\.6|30\.3) (linux|osx)-(amd64|arm64)' <<<"${plan_output}")" == 8 ]] || fail 'plan does not expose all eight immutable archive hashes'
 grep -Fq "P7_CANARY_ORDER='b01-a b02-a'" "${planner}" || fail 'canary order is not exact'
@@ -79,7 +130,8 @@ if rg -n '(^|[;&|][[:space:]]*)(docker|helm|kind|kubectl)([[:space:]]|$)' "${pla
 fi
 
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck "${planner}" "${BASH_SOURCE[0]}" || fail 'shellcheck failed'
+  shellcheck "${planner}" "${runner}" "${matrix}" "${BASH_SOURCE[0]}" || fail 'shellcheck failed'
 fi
 
-printf 'PASS P7 upgrade static: source-only validation and inert exact plan; eight artifact hashes; support caveat; serial canaries; effective proof matrix; rollback data; and operational refusal\n'
+git diff --check -- "${planner}" "${runner}" "${matrix}" Makefile tests/federation/static.sh || fail 'P7 upgrade patch has whitespace errors'
+printf 'PASS P7 upgrade static: inert planner plus approval-gated runner; exact archive hashes; effective-MeshConfig preservation; stable gateway Service; serial canaries; version/security matrices; automatic rollback; and final 1.30.3 restoration\n'

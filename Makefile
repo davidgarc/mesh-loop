@@ -23,6 +23,7 @@ LOG_DIR := .logs
 	federation-p7-rotation-recover-ttl \
 	federation-p7-rotation-rollback federation-p7-emergency-revoke \
 	federation-p7-emergency-recover federation-p7-restart federation-p7-upgrade-plan \
+	federation-p7-upgrade-preflight federation-p7-upgrade-canary federation-p7-upgrade-restore \
 	federation-p7-clean-room-plan federation-acceptance-p7 \
 	federation-down federation-nuke
 
@@ -231,6 +232,23 @@ federation-p7-restart: ## Serially restart B01 source nodes and prove HA plus th
 
 federation-p7-upgrade-plan: ## Validate and print the inert supported-version canary plan.
 	@infra/bootstrap/federation/61-upgrade.sh plan
+
+federation-p7-upgrade-preflight: ## Run read-only live canary prechecks and the pristine version/security matrix.
+	@P7_RUN_ID="$(P7_RUN_ID)" P7_ROTATION_ID="$(P7_ROTATION_ID)" \
+		P7_RUNTIME_REVISION="$(P7_RUNTIME_REVISION)" P7_SOURCE_REVISION="$(P7_SOURCE_REVISION)" \
+		infra/bootstrap/federation/62-upgrade-canary.sh preflight
+
+federation-p7-upgrade-canary: ## Execute the approval-gated serial 1.29.6 canary and 1.30.3 restoration.
+	@P7_UPGRADE_APPROVAL="$(P7_UPGRADE_APPROVAL)" P7_RUN_ID="$(P7_RUN_ID)" \
+		P7_ROTATION_ID="$(P7_ROTATION_ID)" P7_RUNTIME_REVISION="$(P7_RUNTIME_REVISION)" \
+		P7_SOURCE_REVISION="$(P7_SOURCE_REVISION)" \
+		infra/bootstrap/federation/62-upgrade-canary.sh rehearse
+
+federation-p7-upgrade-restore: ## Idempotently restore approved canaries to pinned Istio 1.30.3.
+	@P7_UPGRADE_APPROVAL="$(P7_UPGRADE_APPROVAL)" P7_RUN_ID="$(P7_RUN_ID)" \
+		P7_ROTATION_ID="$(P7_ROTATION_ID)" P7_RUNTIME_REVISION="$(P7_RUNTIME_REVISION)" \
+		P7_SOURCE_REVISION="$(P7_SOURCE_REVISION)" \
+		infra/bootstrap/federation/62-upgrade-canary.sh restore
 
 federation-p7-clean-room-plan: ## Print the exact nuke, baseline rollback, and P0-P6 reproduction plan.
 	@tests/federation/p7-clean-room.sh --plan

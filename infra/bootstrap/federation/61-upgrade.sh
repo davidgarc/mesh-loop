@@ -79,6 +79,8 @@ validate_source() {
   local p4_gate="${ROOT_DIR}/tests/federation/bound-public-roots.sh"
   local p5_gate="${ROOT_DIR}/tests/federation/exact-authorization.sh"
   local p2_gate="${ROOT_DIR}/tests/federation/in-domain-multicluster.sh"
+  local live_runner="${ROOT_DIR}/infra/bootstrap/federation/62-upgrade-canary.sh"
+  local live_matrix="${ROOT_DIR}/tests/federation/p7-upgrade-matrix.sh"
   local tuple
 
   require_literal "${common}" 'FEDERATION_KUBERNETES_VERSION="v1.35.0"' 'repository Kubernetes pin drifted from v1.35.0'
@@ -101,6 +103,11 @@ validate_source() {
   require_literal "${p5_gate}" 'sibling identity' 'P5 sibling-principal denial is absent'
   require_literal "${p5_gate}" 'wrong-identity denials' 'P5 wrong-principal denial is absent'
   require_literal "${p2_gate}" 'PASS P2 in-domain multicluster' 'in-domain recovery matrix gate is absent'
+  require_literal "${live_runner}" "approval_contract='I-approve-live-p7-mixed-version-canary-20260804'" 'live canary lacks an explicit approval contract'
+  require_literal "${live_runner}" 'render_effective_mesh_overlay' 'live canary does not preserve effective MeshConfig'
+  require_literal "${live_runner}" 'assert_service_stable' 'live canary does not preserve gateway Service identity'
+  require_literal "${live_runner}" 'rollback_on_error' 'live canary lacks bounded automatic restoration'
+  require_literal "${live_matrix}" 'PASS P7 upgrade matrix' 'live version/security matrix is absent'
 
   for tuple in \
     1.29.6:linux-amd64 1.29.6:linux-arm64 1.29.6:osx-amd64 1.29.6:osx-arm64 \
@@ -154,7 +161,10 @@ Serial sequence
                checkout-wrong-client
       Inspect and run the selected full matrix before version work.
   20. Canary b01-a only: install revision p7-1-29-6, move its gateway and exact
-      workloads to revisioned 1.29.6, and leave b01-b pinned at 1.30.3.
+      workloads to revisioned 1.29.6, and leave b01-b pinned at 1.30.3. The
+      revisioned Istiod receives the accepted effective MeshConfig, including
+      its bound foreign root. The existing gateway Helm release is switched in
+      place; its Service UID, ClusterIP, and LoadBalancer IP may not change.
       Inspect and run the full matrix. Stop on any failure.
   30. Canary b02-a only: repeat serially; leave b02-b pinned at 1.30.3.
       This is exactly one mixed-version canary per domain. Inspect and matrix.
@@ -184,6 +194,11 @@ Operator command templates (data only)
   CANARY-INSTALL b02-a --istio 1.29.6 --revision p7-1-29-6
   FORWARD b01-a --from 1.29.6 --to 1.30.3 --remove-revision p7-1-29-6
   FORWARD b02-a --from 1.29.6 --to 1.30.3 --remove-revision p7-1-29-6
+
+Execution boundary
+  The separate 62-upgrade-canary.sh runner implements these templates, but its
+  rehearse and restore modes refuse before cluster access unless the explicit
+  approved change-window token is present. This planner never executes it.
 
 Rollback commands (data only; execute only in the approved change window)
   RESTORE b01-a --gateway-and-workloads 1.30.3 --remove-revision p7-1-29-6
