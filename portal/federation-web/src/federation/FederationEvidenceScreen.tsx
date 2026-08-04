@@ -25,53 +25,64 @@ import type {
 
 const CHECKOUT_PRINCIPAL = "spiffe://b01.mesh.local/ns/checkout/sa/checkout";
 const PRICING_PRINCIPAL = "spiffe://b02.mesh.local/ns/pricing/sa/pricing";
+const SIBLING_PRINCIPAL = "spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling";
+const REQUIRED_ROUTES = [
+  ["b01-a", "b02-a"],
+  ["b01-a", "b02-b"],
+  ["b01-b", "b02-a"],
+  ["b01-b", "b02-b"],
+] as const;
 
 type EvidenceStatus = "pending" | "verified" | "stale" | "failed";
 
 const journey = [
   {
-    id: "no-foreign-bundle",
-    aliases: ["r07", "trust-removed", "local-roots", "no-bundle"],
+    id: "trustless",
     number: "01",
     label: "Local roots only",
     action: "TRUST REMOVED",
-    expected: 503,
+    expectedResult: "FAILED",
+    expectedStatus: 503,
     detail: "Foreign root absent. TLS cannot establish; the B02 application is not reached.",
   },
   {
-    id: "trust-bound-denied",
-    aliases: ["r08", "trust-bound", "default-deny", "bundles-no-allow"],
+    id: "trust-only",
     number: "02",
     label: "Trust bound",
     action: "DEFAULT DENY",
-    expected: 403,
+    expectedResult: "DENIED",
+    expectedStatus: 403,
+    expectedPrincipal: CHECKOUT_PRINCIPAL,
     detail: "Identity is authenticated across domains, but no workload allow exists.",
   },
   {
     id: "exact-grant",
-    aliases: ["r09", "grant", "exact-allow", "approved-caller"],
     number: "03",
     label: "Exact grant",
     action: "CHECKOUT → PRICING",
-    expected: 200,
+    expectedResult: "ALLOWED",
+    expectedStatus: 200,
+    expectedPrincipal: CHECKOUT_PRINCIPAL,
     detail: "Only the canonical B01 checkout principal may reach B02 pricing.",
   },
   {
     id: "sibling-denied",
-    aliases: ["r10", "sibling", "sibling-identity"],
     number: "04",
     label: "Sibling probe",
     action: "NON-GRANTED PRINCIPAL",
-    expected: 403,
+    expectedResult: "DENIED",
+    expectedStatus: 403,
+    expectedPrincipal: SIBLING_PRINCIPAL,
     detail: "A sibling B01 identity stays denied; trust never widens authorization.",
   },
   {
-    id: "revoked-denied",
-    aliases: ["r14", "revoke", "revoked", "final-denial"],
+    id: "revoked",
     number: "05",
     label: "Revoke",
     action: "LISTENER CONVERGED",
-    expected: 403,
+    expectedResult: "DENIED",
+    expectedStatus: 403,
+    expectedPrincipal: CHECKOUT_PRINCIPAL,
     detail: "The original caller is denied after the exact principal disappears from xDS.",
   },
 ] as const;
@@ -228,11 +239,13 @@ export function FederationEvidenceScreen(): JSX.Element {
               <p>503 → 403 → 200 → 403 → 403</p>
             </div>
             <ol>
-              {journey.map((step) => {
-                const probe = findProbe(state.effective.probes, step.id, step.aliases);
-                const status = probeStatus(probe, step.expected, state.effective, step.id);
-                return <JourneyStep key={step.id} step={step} probe={probe} status={status} />;
-              })}
+              {journey.map((step) => (
+                <JourneyStep
+                  key={step.id}
+                  step={step}
+                  assessment={assessStage(step, state.effective)}
+                />
+              ))}
             </ol>
           </section>
 
@@ -388,7 +401,13 @@ function RevisionBinding({ state }: { state: FederationState }): JSX.Element {
           ok={evidenceCurrent}
         />
       </div>
-      {!bound && <p>{state.effective.reason || "No current evidence is bound to this desired revision."}</p>}
+      {!bound && (
+        <p>
+          {state.effective.error ||
+            state.effective.reason ||
+            "No current evidence is bound to this desired revision."}
+        </p>
+      )}
     </section>
   );
 }
@@ -405,31 +424,33 @@ function BindingNode({ label, value, ok }: { label: string; value: string; ok: b
 
 function JourneyStep({
   step,
-  probe,
-  status,
+  assessment,
 }: {
   step: (typeof journey)[number];
-  probe?: FederationProbe;
-  status: EvidenceStatus;
+  assessment: StageAssessment;
 }): JSX.Element {
   return (
-    <li className={`federation-step federation-step--${status}`}>
+    <li
+      className={`federation-step federation-step--${assessment.status}`}
+      data-testid={`stage-${step.id}`}
+    >
       <div className="federation-step-number">{step.number}</div>
       <div className="federation-step-body">
         <span>{step.action}</span>
         <h4>{step.label}</h4>
         <p>{step.detail}</p>
         <div className="federation-step-meta">
-          <span>{probe?.sourceCluster || "source —"}</span>
+          <span>B01-A / B01-B</span>
           <ArrowRight />
-          <span>{probe?.destinationCluster || "destination —"}</span>
+          <span>B02-A / B02-B</span>
         </div>
       </div>
       <div className="federation-http">
         <span>EXPECTED</span>
-        <strong>{step.expected}</strong>
+        <em>{step.expectedResult}</em>
+        <strong>{step.expectedStatus}</strong>
         <small>
-          observed {probe?.httpStatus ?? "—"} · {statusLabel(status)}
+          observed {assessment.summary} · {statusLabel(assessment.status)}
         </small>
       </div>
     </li>
@@ -455,35 +476,65 @@ function LoadingPanel(): JSX.Element {
   );
 }
 
-function findProbe(
-  probes: FederationProbe[],
-  id: string,
-  aliases: readonly string[],
-): FederationProbe | undefined {
-  const candidates = [id, ...aliases];
-  return probes.find((probe) => {
-    const probeId = probe.id.toLowerCase();
-    return candidates.some((candidate) => probeId.includes(candidate));
-  });
+type StageAssessment = {
+  status: EvidenceStatus;
+  summary: string;
+};
+
+function assessStage(
+  step: (typeof journey)[number],
+  effective: FederationEffectiveState,
+): StageAssessment {
+  if (!effective.available) return { status: "pending", summary: "0/4 routes" };
+  if (effective.stale || !effective.current) return { status: "stale", summary: "stale evidence" };
+
+  const expectedIds = new Set(
+    REQUIRED_ROUTES.map(([source, destination]) => `${step.id}-${source}-${destination}`),
+  );
+  const stageProbes = effective.probes.filter((probe) => probe.id.startsWith(`${step.id}-`));
+  const unexpected = stageProbes.some((probe) => !expectedIds.has(probe.id));
+  let matched = 0;
+  let missing = 0;
+  let mismatched = unexpected;
+
+  for (const [source, destination] of REQUIRED_ROUTES) {
+    const id = `${step.id}-${source}-${destination}`;
+    const rows = stageProbes.filter((probe) => probe.id === id);
+    if (rows.length === 0) {
+      missing += 1;
+      continue;
+    }
+    if (rows.length !== 1 || !probeMatches(rows[0], step, effective, source, destination)) {
+      mismatched = true;
+      continue;
+    }
+    matched += 1;
+  }
+
+  if (mismatched) return { status: "failed", summary: `${matched}/4 matched` };
+  if (missing > 0) return { status: "pending", summary: `${matched}/4 matched` };
+  return {
+    status: "verified",
+    summary: `4 × ${step.expectedResult} / ${step.expectedStatus}`,
+  };
 }
 
-function probeStatus(
-  probe: FederationProbe | undefined,
-  expected: number,
+function probeMatches(
+  probe: FederationProbe,
+  step: (typeof journey)[number],
   effective: FederationEffectiveState,
-  stepId: string,
-): EvidenceStatus {
-  if (!effective.available || !probe || probe.httpStatus === null) return "pending";
-  if (effective.stale || !effective.current) return "stale";
-  const result = probe.result.toLowerCase();
-  if (result.includes("fail") || result.includes("error") || probe.httpStatus !== expected) {
-    return "failed";
-  }
-  if (!["pass", "success", "verified"].some((value) => result.includes(value))) {
-    return "pending";
-  }
-  if (stepId === "exact-grant" && probe.observedPrincipal !== CHECKOUT_PRINCIPAL) return "failed";
-  return "verified";
+  source: string,
+  destination: string,
+): boolean {
+  return (
+    probe.result === step.expectedResult &&
+    probe.httpStatus === step.expectedStatus &&
+    probe.sourceCluster === source &&
+    probe.destinationCluster === destination &&
+    probe.desiredRevision === effective.desiredRevision &&
+    probe.evidenceRevision === effective.evidenceRevision &&
+    (!("expectedPrincipal" in step) || probe.observedPrincipal === step.expectedPrincipal)
+  );
 }
 
 function desiredStatus(state: FederationState): EvidenceStatus {
@@ -504,14 +555,7 @@ function effectiveStatus(state: FederationState): EvidenceStatus {
   if (!state.effective.available) return "pending";
   if (state.effective.stale || !state.effective.current) return "stale";
   if (state.effective.desiredRevision !== state.desired.revision) return "stale";
-  const statuses = journey.map((step) =>
-    probeStatus(
-      findProbe(state.effective.probes, step.id, step.aliases),
-      step.expected,
-      state.effective,
-      step.id,
-    ),
-  );
+  const statuses = journey.map((step) => assessStage(step, state.effective).status);
   if (statuses.includes("failed")) return "failed";
   if (statuses.includes("pending")) return "pending";
   return "verified";

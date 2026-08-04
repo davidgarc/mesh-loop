@@ -24,7 +24,8 @@ export type FederationTrustRelationship = {
   subjectDomainId: string;
   owner: string;
   runtimePaths: string[];
-  desiredBound: boolean;
+  desiredBound: boolean | null;
+  desiredState: "PRESENT" | "ABSENT" | "DRIFTED" | "UNAVAILABLE";
 };
 
 export type FederationGrant = {
@@ -35,13 +36,15 @@ export type FederationGrant = {
   destinationSelector: { app: string };
   owner: string;
   runtimePaths: string[];
-  desiredPresent: boolean;
+  desiredPresent: boolean | null;
+  desiredState: "PRESENT" | "ABSENT" | "DRIFTED" | "UNAVAILABLE";
 };
 
 export type FederationDesiredState = {
   available: boolean;
   revision: string | null;
-  observedAt: string | null;
+  observedAt: string;
+  error: string | null;
 };
 
 export type FederationReconciliationApplication = {
@@ -54,26 +57,32 @@ export type FederationReconciliationApplication = {
 };
 
 export type FederationReconciliationState = {
+  available: boolean;
   desiredRevision: string | null;
   reconciled: boolean;
-  observedAt: string | null;
+  observedAt: string;
   applications: FederationReconciliationApplication[];
+  error: string | null;
 };
 
 export type FederationProbe = {
   id: string;
-  result: string;
+  desiredRevision: string;
+  evidenceRevision: string;
+  result: "ALLOWED" | "DENIED" | "UNROUTABLE" | "FAILED";
   httpStatus: number | null;
   observedPrincipal: string | null;
-  sourceCluster: string | null;
-  destinationCluster: string | null;
+  sourceCluster: string;
+  destinationCluster: string;
+  destinationMarker: string | null;
+  failureDetail: string | null;
 };
 
 export type FederationEffectiveState = {
   available: boolean;
   current: boolean;
   stale: boolean;
-  reason: string | null;
+  reason: "CURRENT" | "ABSENT" | "STALE" | "REVISION_MISMATCH" | "DESIRED_UNAVAILABLE" | "INVALID";
   evidenceRevision: string | null;
   desiredRevision: string | null;
   observedAt: string | null;
@@ -82,6 +91,7 @@ export type FederationEffectiveState = {
   trustRelationships: FederationTrustRelationship[];
   grants: FederationGrant[];
   probes: FederationProbe[];
+  error: string | null;
 };
 
 export type FederationState = {

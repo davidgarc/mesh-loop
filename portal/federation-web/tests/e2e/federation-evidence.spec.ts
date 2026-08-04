@@ -2,10 +2,19 @@ import { expect, test, type Page } from "@playwright/test";
 
 // All backend state is mocked; the suite never contacts or mutates a live mesh.
 
-import type { FederationState } from "../../src/types";
+import type { FederationProbe, FederationState } from "../../src/types";
 
 const revision = "a5664f833387005e981b1e40fcdd63a0364f48b7";
 const now = "2026-08-04T13:15:00Z";
+const evidenceRevision = "evidence-20260804-131500";
+const checkoutPrincipal = "spiffe://b01.mesh.local/ns/checkout/sa/checkout";
+const siblingPrincipal = "spiffe://b01.mesh.local/ns/checkout/sa/checkout-sibling";
+const routes = [
+  ["b01-a", "b02-a"],
+  ["b01-a", "b02-b"],
+  ["b01-b", "b02-a"],
+  ["b01-b", "b02-b"],
+] as const;
 
 const baseState: FederationState = {
   topologyRevision: "topology-v6",
@@ -58,6 +67,7 @@ const baseState: FederationState = {
       owner: "team-platform",
       runtimePaths: ["federation/trust/b02-b01.yaml"],
       desiredBound: true,
+      desiredState: "PRESENT",
     },
   ],
   grants: [
@@ -70,10 +80,12 @@ const baseState: FederationState = {
       owner: "team-pricing",
       runtimePaths: ["federation/grants/checkout-pricing.yaml"],
       desiredPresent: false,
+      desiredState: "ABSENT",
     },
   ],
-  desired: { available: true, revision, observedAt: now },
+  desired: { available: true, revision, observedAt: now, error: null },
   reconciliation: {
+    available: true,
     desiredRevision: revision,
     reconciled: true,
     observedAt: now,
@@ -87,13 +99,14 @@ const baseState: FederationState = {
         matchesDesiredRevision: true,
       },
     ],
+    error: null,
   },
   effective: {
     available: true,
     current: true,
     stale: false,
-    reason: null,
-    evidenceRevision: "evidence-20260804-131500",
+    reason: "CURRENT",
+    evidenceRevision,
     desiredRevision: revision,
     observedAt: now,
     expiresAt: "2026-08-04T13:30:00Z",
@@ -101,24 +114,34 @@ const baseState: FederationState = {
     trustRelationships: [],
     grants: [],
     probes: [
-      probe("r07-no-bundle", 503),
-      probe("r08-trust-bound", 403),
-      probe("r09-exact-grant", 200, "spiffe://b01.mesh.local/ns/checkout/sa/checkout"),
-      probe("r10-sibling-identity", 403, "spiffe://b01.mesh.local/ns/checkout/sa/sibling"),
-      probe("r14-revoked", 403, "spiffe://b01.mesh.local/ns/checkout/sa/checkout"),
+      ...stageProbes("trustless", "FAILED", 503, null),
+      ...stageProbes("trust-only", "DENIED", 403, checkoutPrincipal),
+      ...stageProbes("exact-grant", "ALLOWED", 200, checkoutPrincipal),
+      ...stageProbes("sibling-denied", "DENIED", 403, siblingPrincipal),
+      ...stageProbes("revoked", "DENIED", 403, checkoutPrincipal),
     ],
+    error: null,
   },
 };
 
-function probe(id: string, httpStatus: number, observedPrincipal: string | null = null) {
-  return {
-    id,
-    result: "passed",
+function stageProbes(
+  stage: string,
+  result: FederationProbe["result"],
+  httpStatus: number,
+  observedPrincipal: string | null,
+): FederationProbe[] {
+  return routes.map(([sourceCluster, destinationCluster]) => ({
+    id: `${stage}-${sourceCluster}-${destinationCluster}`,
+    desiredRevision: revision,
+    evidenceRevision,
+    result,
     httpStatus,
     observedPrincipal,
-    sourceCluster: "b01-a",
-    destinationCluster: "b02-a",
-  };
+    sourceCluster,
+    destinationCluster,
+    destinationMarker: httpStatus === 200 ? destinationCluster : null,
+    failureDetail: result === "FAILED" ? "CERTIFICATE_VERIFY_FAILED; B02 app unchanged" : null,
+  }));
 }
 
 async function openEvidence(page: Page, state: FederationState): Promise<void> {
@@ -146,7 +169,11 @@ test("renders revision-bound B01 to B02 effective evidence without mutation cont
   await expect(page.getByText("Evidence bound to current intent")).toBeVisible();
   await expect(page.getByText("503 → 403 → 200 → 403 → 403")).toBeVisible();
 
-  for (const value of ["observed 503 · Verified", "observed 403 · Verified", "observed 200 · Verified"]) {
+  for (const value of [
+    "observed 4 × FAILED / 503 · Verified",
+    "observed 4 × DENIED / 403 · Verified",
+    "observed 4 × ALLOWED / 200 · Verified",
+  ]) {
     await expect(page.getByText(value).first()).toBeVisible();
   }
   await expect(page.getByRole("heading", { name: "Evidence here cannot change the mesh." })).toBeVisible();
@@ -156,21 +183,22 @@ test("renders revision-bound B01 to B02 effective evidence without mutation cont
 
 test("marks revision-mismatched effective evidence stale", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const staleState = {
+  const staleState: FederationState = {
     ...baseState,
     effective: {
       ...baseState.effective,
       current: false,
       stale: true,
-      reason: "Effective snapshot is bound to an older desired revision.",
+      reason: "STALE",
       desiredRevision: "older-revision",
+      error: "Effective snapshot is bound to an older desired revision.",
     },
   };
   await openEvidence(page, staleState);
 
   await expect(page.getByText("Pending or stale evidence")).toBeVisible();
   await expect(page.getByText("Effective snapshot is bound to an older desired revision.")).toBeVisible();
-  await expect(page.getByText("observed 200 · Stale")).toBeVisible();
+  await expect(page.getByText("observed stale evidence · Stale").first()).toBeVisible();
   const viewport = await page.locator("html").evaluate((element) => ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth,
@@ -178,19 +206,48 @@ test("marks revision-mismatched effective evidence stale", async ({ page }) => {
   expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
 });
 
-test("keeps missing evidence pending and surfaces an explicit probe failure", async ({ page }) => {
-  const partialState = {
+test("fails a stage and the effective rollup when one route has the wrong outcome", async ({ page }) => {
+  const badState: FederationState = {
     ...baseState,
     effective: {
       ...baseState.effective,
-      probes: [
-        { ...probe("r07-no-bundle", 502), result: "failed" },
-        probe("r08-trust-bound", 403),
-      ],
+      probes: baseState.effective.probes.map((probe) =>
+        probe.id === "sibling-denied-b01-b-b02-b"
+          ? { ...probe, result: "ALLOWED", httpStatus: 200 }
+          : probe,
+      ),
     },
   };
-  await openEvidence(page, partialState);
+  await openEvidence(page, badState);
 
-  await expect(page.getByText("observed 502 · Failed")).toBeVisible();
-  await expect(page.getByText("observed — · Pending").first()).toBeVisible();
+  await expect(page.getByTestId("stage-sibling-denied")).toContainText(
+    "observed 3/4 matched · Failed",
+  );
+  await expect(
+    page.locator(".federation-state").filter({
+      has: page.getByRole("heading", { name: "Effective" }),
+    }),
+  ).toContainText("Failed");
+});
+
+test("keeps a stage and the effective rollup pending when one route is missing", async ({ page }) => {
+  const missingState: FederationState = {
+    ...baseState,
+    effective: {
+      ...baseState.effective,
+      probes: baseState.effective.probes.filter(
+        (probe) => probe.id !== "exact-grant-b01-b-b02-a",
+      ),
+    },
+  };
+  await openEvidence(page, missingState);
+
+  await expect(page.getByTestId("stage-exact-grant")).toContainText(
+    "observed 3/4 matched · Pending",
+  );
+  await expect(
+    page.locator(".federation-state").filter({
+      has: page.getByRole("heading", { name: "Effective" }),
+    }),
+  ).toContainText("Pending");
 });

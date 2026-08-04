@@ -670,6 +670,15 @@ button {
   font-weight: 500;
 }
 
+.federation-http > em {
+  margin-top: 0.35rem;
+  color: var(--fed-muted);
+  font-size: 0.62rem;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
 .federation-step--pending .federation-http > strong,
 .federation-step--stale .federation-http > strong {
   color: var(--fed-amber);
