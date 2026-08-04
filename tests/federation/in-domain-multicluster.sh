@@ -88,6 +88,30 @@ wait_for_ha_endpoint_count() {
   fail "${source} HA EDS did not converge to ${expected} endpoint state"
 }
 
+wait_for_metallb_webhook() {
+  local cluster="$1"
+  local context
+  local manifest
+  context="$(federation_kind_context "${cluster}")"
+  manifest="${ROOT_DIR}/gitops/federation/platform/${cluster}/metallb-pool.yaml"
+
+  kubectl --context "${context}" -n metallb-system \
+    rollout status deployment/controller --timeout=240s >/dev/null
+  kubectl --context "${context}" -n metallb-system \
+    rollout status daemonset/speaker --timeout=240s >/dev/null
+  for _ in {1..30}; do
+    # A Ready node and even a reconciled Deployment status can precede the
+    # validating webhook accepting TLS after a full cluster-container restart.
+    # Server-side dry-run invokes the real webhook without mutating the pool.
+    if kubectl --context "${context}" --request-timeout=10s \
+      apply --dry-run=server -f "${manifest}" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  fail "${cluster} MetalLB validating webhook did not recover after cluster restart"
+}
+
 probe_exact_endpoint() {
   local source="$1"
   local destination="$2"
@@ -247,6 +271,7 @@ for lost in b01-a b02-a; do
   federation_start_cluster_container "${lost}"
   federation_wait_for_cluster_ready "${lost}"
   lost_context="$(federation_kind_context "${lost}")"
+  wait_for_metallb_webhook "${lost}"
   kubectl --context "${lost_context}" -n istio-system rollout status deployment/istiod --timeout=240s >/dev/null
   kubectl --context "${lost_context}" -n "${namespace}" rollout status "deployment/${app}" --timeout=240s >/dev/null
   wait_for_ha_endpoint_count "${source}" two 120

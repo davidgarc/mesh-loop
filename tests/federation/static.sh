@@ -87,6 +87,12 @@ bash -n tests/federation/static.sh
 bash -n tests/federation/topology.sh
 bash -n tests/federation/pki-boundaries.sh
 bash -n tests/federation/in-domain-multicluster.sh
+grep -Fq 'wait_for_metallb_webhook "${lost}"' tests/federation/in-domain-multicluster.sh || \
+  fail 'P2 restart recovery does not gate later phases on the MetalLB webhook'
+grep -Fq 'apply --dry-run=server' tests/federation/in-domain-multicluster.sh || \
+  fail 'P2 MetalLB recovery gate does not invoke the live validating webhook without mutation'
+grep -Fq -- '--request-timeout=10s' tests/federation/in-domain-multicluster.sh || \
+  fail 'P2 MetalLB recovery gate does not bound each live webhook request'
 bash -n tests/federation/b01-to-b02.sh
 bash -n tests/federation/bound-public-roots.sh
 bash -n tests/federation/p5-static.sh

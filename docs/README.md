@@ -29,6 +29,9 @@ explicitly approved retirement cleanup.
 
 ## Federation evidence
 
+- [Target-only clean-room failed run](evidence/federation/20260804T200000Z-p7-target-clean-room-failed/summary.md)
+  records the fail-closed MetalLB webhook readiness race after P2 restart and
+  the required bounded recovery gate. It is not an acceptance result.
 - [Retired ambient baseline interruption](evidence/federation/20260804T193000Z-p7-clean-room-retired-baseline/summary.md)
   records the owner-directed stop of the obsolete rollback rehearsal and the
   target-only continuation boundary. It is not an acceptance result.
