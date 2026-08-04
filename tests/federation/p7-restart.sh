@@ -86,14 +86,54 @@ wait_for_two_ha_endpoints() {
   fail "${cluster} did not recover two in-domain HA endpoints"
 }
 
+wait_for_deployment_available() {
+  local context="$1"
+  local namespace="$2"
+  local deployment="$3"
+  local state
+  for _ in $(seq 1 150); do
+    if state="$(kubectl --context "${context}" -n "${namespace}" get deployment "${deployment}" -o json 2>/dev/null)" &&
+      jq -e '(.spec.replicas // 0) > 0 and (.status.availableReplicas // 0) == .spec.replicas and (.status.updatedReplicas // 0) == .spec.replicas' \
+        <<<"${state}" >/dev/null; then
+      return
+    fi
+    sleep 2
+  done
+  fail "${context}/${namespace}/${deployment} did not become fully available"
+}
+
+wait_for_exact_ready_pod() {
+  local context="$1"
+  local namespace="$2"
+  local selector="$3"
+  local pods
+  for _ in $(seq 1 150); do
+    if pods="$(kubectl --context "${context}" -n "${namespace}" get pods -l "${selector}" -o json 2>/dev/null)" &&
+      jq -e '.items | length == 1 and .[0].status.phase == "Running" and any(.[0].status.conditions[]?; .type == "Ready" and .status == "True")' \
+        <<<"${pods}" >/dev/null; then
+      return
+    fi
+    sleep 2
+  done
+  fail "${context}/${namespace}/${selector} did not converge to exactly one Ready pod"
+}
+
 wait_for_cluster_stack() {
   local cluster="$1"
   local context="kind-${cluster}"
   federation_wait_for_cluster_ready "${cluster}"
-  kubectl --context "${context}" -n istio-system rollout status deployment/istiod --timeout=300s >/dev/null
-  kubectl --context "${context}" -n istio-system rollout status deployment/istio-eastwestgateway --timeout=300s >/dev/null
-  kubectl --context "${context}" -n checkout wait --for=condition=Available deployment --all --timeout=300s >/dev/null
-  kubectl --context "${context}" -n checkout-wrong wait --for=condition=Available deployment --all --timeout=300s >/dev/null
+  wait_for_deployment_available "${context}" istio-system istiod
+  wait_for_deployment_available "${context}" istio-system istio-eastwestgateway
+  wait_for_deployment_available "${context}" checkout checkout
+  wait_for_deployment_available "${context}" checkout checkout-client
+  wait_for_deployment_available "${context}" checkout checkout-sibling-client
+  wait_for_deployment_available "${context}" checkout-wrong checkout-wrong-client
+  wait_for_exact_ready_pod "${context}" istio-system istio=pilot
+  wait_for_exact_ready_pod "${context}" istio-system istio=eastwestgateway
+  wait_for_exact_ready_pod "${context}" checkout app=checkout
+  wait_for_exact_ready_pod "${context}" checkout app=checkout-client
+  wait_for_exact_ready_pod "${context}" checkout app=checkout-sibling-client
+  wait_for_exact_ready_pod "${context}" checkout-wrong app=checkout-wrong-client
 }
 
 assert_live_sidecar_flags() {

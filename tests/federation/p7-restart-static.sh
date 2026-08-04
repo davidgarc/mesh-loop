@@ -23,7 +23,9 @@ for required in \
   'b01-a-control-plane b01-b-control-plane mgmt-control-plane' \
   'ISTIO_MULTIROOT_MESH' \
   'PROXY_CONFIG_XDS_AGENT' \
-  'deployment/istio-eastwestgateway' \
+  'istio-system istio-eastwestgateway' \
+  'did not become fully available' \
+  'did not converge to exactly one Ready pod' \
   'p7-rotation-matrix.sh" post-old-root-removal' \
   'tests/federation/management-gitops.sh' \
   'runtime Git changed after restart proof' \
