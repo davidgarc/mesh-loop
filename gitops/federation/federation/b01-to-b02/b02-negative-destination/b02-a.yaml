@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pricing-negative
+  labels:
+    istio-injection: enabled
+    mesh-loop.dev/work-package: p5
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pricing-negative
+  namespace: pricing-negative
+  labels:
+    mesh-loop.dev/work-package: p5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-negative
+  namespace: pricing-negative
+  labels:
+    app: pricing-negative
+    mesh-loop.dev/work-package: p5
+spec:
+  selector:
+    app: pricing-negative
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-negative
+  namespace: pricing-negative
+  labels:
+    mesh-loop.dev/work-package: p5
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing-negative
+      mesh-loop.dev/cluster: b02-a
+  template:
+    metadata:
+      labels:
+        app: pricing-negative
+        mesh-loop.dev/cluster: b02-a
+      annotations:
+        proxy.istio.io/config: '{"proxyMetadata":{"PROXY_CONFIG_XDS_AGENT":"true"}}'
+    spec:
+      serviceAccountName: pricing-negative
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0
+          args:
+            - -listen=:8080
+            - -text={"domain":"B02","cluster":"b02-a","service":"pricing-negative"}
+          ports:
+            - name: http
+              containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-negative-b02-a
+  namespace: pricing-negative
+  labels:
+    app: pricing-negative
+    mesh-loop.dev/endpoint-cluster: b02-a
+    mesh-loop.dev/work-package: p5
+spec:
+  selector:
+    app: pricing-negative
+    mesh-loop.dev/cluster: b02-a
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-negative-b02-b
+  namespace: pricing-negative
+  labels:
+    app: pricing-negative
+    mesh-loop.dev/endpoint-cluster: b02-b
+    mesh-loop.dev/work-package: p5
+spec:
+  selector:
+    app: pricing-negative
+    mesh-loop.dev/cluster: b02-b
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: pricing-negative-strict
+  namespace: pricing-negative
+  labels:
+    mesh-loop.dev/work-package: p5
+spec:
+  selector:
+    matchLabels:
+      app: pricing-negative
+  mtls:
+    mode: STRICT
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: federation-export-pricing-negative-b02-a
+  namespace: pricing-negative
+  labels:
+    mesh-loop.dev/work-package: p5
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02-a
+data:
+  host: pricing-negative-b02-a.pricing-negative.svc.cluster.local
+  port: "80"
+  encodedSNI: outbound_.80_._.pricing-negative-b02-a.pricing-negative.svc.cluster.local
+  serverSAN: spiffe://b02.mesh.local/ns/pricing-negative/sa/pricing-negative
+  gatewayService: istio-federation-gateway-b02-a.istio-system.svc.cluster.local
+  gatewayAddress: 10.216.255.200
+  gatewayPort: "15443"

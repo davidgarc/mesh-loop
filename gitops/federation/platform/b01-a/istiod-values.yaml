@@ -1,0 +1,4 @@
+global:
+  multiCluster:
+    clusterName: b01-a
+  network: b01-a-network

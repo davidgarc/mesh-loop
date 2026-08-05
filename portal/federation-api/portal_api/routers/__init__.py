@@ -1,0 +1,1 @@
+"""Standalone federation API routes."""

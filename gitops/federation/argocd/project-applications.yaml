@@ -1,0 +1,166 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: federation
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+spec:
+  description: Exact five-cluster federation intent; no Secret or cluster-scoped resource management.
+  sourceRepos:
+    - http://gitea.local/mesh/federation.git
+  destinations:
+    - name: b01-a
+      namespace: checkout
+    - name: b01-a
+      namespace: checkout-wrong
+    - name: b01-a
+      namespace: istio-system
+    - name: b01-b
+      namespace: checkout
+    - name: b01-b
+      namespace: checkout-wrong
+    - name: b01-b
+      namespace: istio-system
+    - name: b02-a
+      namespace: pricing
+    - name: b02-a
+      namespace: pricing-negative
+    - name: b02-a
+      namespace: istio-system
+    - name: b02-a
+      namespace: metallb-system
+    - name: b02-b
+      namespace: pricing
+    - name: b02-b
+      namespace: pricing-negative
+    - name: b02-b
+      namespace: istio-system
+    - name: b02-b
+      namespace: metallb-system
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: networking.istio.io
+      kind: ServiceEntry
+    - group: networking.istio.io
+      kind: DestinationRule
+    - group: security.istio.io
+      kind: PeerAuthentication
+    - group: security.istio.io
+      kind: AuthorizationPolicy
+    - group: metallb.io
+      kind: IPAddressPool
+    - group: metallb.io
+      kind: L2Advertisement
+  clusterResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: federation-b01-a
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/cluster: b01-a
+spec:
+  project: federation
+  source:
+    repoURL: http://gitea.local/mesh/federation.git
+    targetRevision: main
+    path: clusters/b01-a
+    directory:
+      recurse: true
+  destination:
+    name: b01-a
+    namespace: checkout
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PrunePropagationPolicy=foreground
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: federation-b01-b
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/cluster: b01-b
+spec:
+  project: federation
+  source:
+    repoURL: http://gitea.local/mesh/federation.git
+    targetRevision: main
+    path: clusters/b01-b
+    directory:
+      recurse: true
+  destination:
+    name: b01-b
+    namespace: checkout
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PrunePropagationPolicy=foreground
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: federation-b02-a
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/cluster: b02-a
+spec:
+  project: federation
+  source:
+    repoURL: http://gitea.local/mesh/federation.git
+    targetRevision: main
+    path: clusters/b02-a
+    directory:
+      recurse: true
+  destination:
+    name: b02-a
+    namespace: pricing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PrunePropagationPolicy=foreground
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: federation-b02-b
+  namespace: argocd
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/cluster: b02-b
+spec:
+  project: federation
+  source:
+    repoURL: http://gitea.local/mesh/federation.git
+    targetRevision: main
+    path: clusters/b02-b
+    directory:
+      recurse: true
+  destination:
+    name: b02-b
+    namespace: pricing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PrunePropagationPolicy=foreground

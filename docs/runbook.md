@@ -217,3 +217,161 @@
   `make nuke` also removes local `mesh-loop/*` images and `.demo/`.
 - If a demo URL is unhealthy, run `make status` to see which one. To force a
   re-publish: `infra/bootstrap/demo-links.sh stop && infra/bootstrap/demo-links.sh start`.
+
+## Five-cluster federation target — local demo
+
+Mesh Loop is a disposable owner-operated laptop demo. The normal lifecycle is:
+
+```sh
+make federation-demo-reset
+make federation-acceptance-p6
+make federation-down
+```
+
+`federation-demo-reset` removes only the exact five federation clusters, seven
+dedicated networks, and ignored federation state, then rebuilds the target to
+the trust-only denied starting state. `federation-acceptance-p6` drives the
+cross-domain `503 → 403 → 200 → sibling 403 → revoke 403` proof and leaves the
+target revoked. See [the concise demo script](federation-demo-script.md).
+
+## Optional P7 engineering history — not a demo completion gate
+
+This section applies only to the isolated `mgmt`, `b01-a`, `b01-b`, `b02-a`,
+and `b02-b` sidecar target. The earlier ambient phase commands are retired and
+are not a rollback or completion gate. Never invoke them from target acceptance,
+and never mutate retained `east` or `west` state from a federation target
+command.
+
+### Frozen inputs
+
+- Kubernetes: `v1.35.0` on all five federation clusters.
+- Pinned/final Istio: `1.30.3`; adjacent canary: `1.29.6`.
+- P7 rotation ID: an immutable ID such as `p7-20260804-release4`.
+- Every live command receives exact source and runtime Git SHAs. Do not use a
+  branch name, `HEAD`, or an abbreviated SHA as an acceptance input.
+
+### Read-only upgrade preflight
+
+Run preflight before requesting a change window. It verifies both distributions,
+both supported upgrade directions, owned-cluster scope, rotation/emergency/TTL
+state, four-Application reconciliation, no revision residue, exact xDS
+association, and the complete security matrix. It writes only an ignored local
+snapshot under `.demo/federation/p7/upgrade/<run-id>`.
+
+```sh
+make \
+  P7_RUN_ID=<YYYYMMDDTHHMMSSZ-p7-upgrade-slug> \
+  P7_ROTATION_ID=<rotation-id> \
+  P7_RUNTIME_REVISION=<40-character-runtime-sha> \
+  P7_SOURCE_REVISION=<40-character-source-sha> \
+  federation-p7-upgrade-preflight
+```
+
+A passing preflight is not approval to install a canary.
+
+### Approval-gated mixed-version rehearsal
+
+The live rehearsal is a serial topology mutation. Obtain explicit operator
+approval for the change window, confirm the preflight snapshot and gateway
+Service identities, and then supply the exact approval contract expected by
+`infra/bootstrap/federation/62-upgrade-canary.sh`.
+
+```sh
+make \
+  P7_UPGRADE_APPROVAL=<exact-approved-contract> \
+  P7_RUN_ID=<same-preflight-run-id> \
+  P7_ROTATION_ID=<rotation-id> \
+  P7_RUNTIME_REVISION=<40-character-runtime-sha> \
+  P7_SOURCE_REVISION=<40-character-source-sha> \
+  federation-p7-upgrade-canary
+```
+
+The runner installs revision `p7-1-29-6` on `b01-a`, proves its mixed-version
+matrix, then does the same on `b02-a`. It restores `b01-a` and proves the
+remaining `b02-a` canary before restoring `b02-a`. Completion requires every
+control plane, gateway, and workload proxy at `1.30.3`, default injection
+selectors restored, the two gateway Services stable at their captured UID,
+ClusterIP, and load-balancer IP, all adjacent-revision resources absent, and the
+final security matrix passing. While a domain canary is active, the runner
+stages only an exact, run-owned `istio-p7-1-29-6` MeshConfig on its pinned peer.
+This lets revisioned remote discovery retain the peer's business trust domain;
+the matrix verifies the exact remote SPIFFE service account through Istiod's
+structured endpoint state before testing routes. Restoration removes this
+temporary ConfigMap and refuses to delete any object not owned by the run.
+
+Remote discovery Secrets must not carry
+`kubectl.kubernetes.io/last-applied-configuration`: that client-side apply
+annotation copies credential data into metadata. Federation bootstrap uses
+server-side apply, removes the legacy annotation explicitly, and the live gates
+fail closed if it is present.
+
+Any failure after the first mutation triggers restoration of both canary
+clusters and a final matrix. If the state file says `recovery-required`, preserve
+the live state and use the same approved window and frozen inputs:
+
+```sh
+make \
+  P7_UPGRADE_APPROVAL=<exact-approved-contract> \
+  P7_RUN_ID=<same-preflight-run-id> \
+  P7_ROTATION_ID=<rotation-id> \
+  P7_RUNTIME_REVISION=<40-character-runtime-sha> \
+  P7_SOURCE_REVISION=<40-character-source-sha> \
+  federation-p7-upgrade-restore
+```
+
+Do not rotate roots, change workload authorization, upgrade Kubernetes, or run
+clean-room destruction in the same change window.
+
+### Rotation, emergency recovery, and restart checks
+
+- `make federation-p7-static` validates the bounded rotation, restart, upgrade,
+  and clean-room contracts without cluster mutation.
+- Root rotation is B01-only and ordered: shorten the rehearsal TTL, prepare,
+  overlap, rotate `b01-a`, rotate `b01-b`, lifetime-gated retirement, then
+  restore normal TTL. Every stage invokes the full live matrix.
+- Emergency revoke removes the complete public-root relationship; recovery
+  restores it. Authorization-only denial is not relationship revocation.
+- `make federation-p7-restart` stops only `b01-a`, proves new connections through
+  `b01-b`, restores and matrices it, then repeats in the opposite order.
+
+### Release boundary
+
+`make federation-acceptance-p7` is destructive to the isolated federation
+target. It must run only with its exact confirmation contract, after live
+upgrade acceptance and evidence capture. It proves exact target nuke,
+target-only clean-room P0-P6 reproduction, non-target inventory parity, and the
+retained secure grant-revoked terminal state. It never runs the retired ambient
+`up`, `demo`, `status`, or `smoke` lifecycle.
+
+Retained legacy `east`/`west` clusters and networks are not target evidence and
+do not block target acceptance. A non-target `mgmt` does block startup because
+the canonical target owns that name. If an interrupted retired-baseline
+rehearsal created that collision, remove only the run-owned `mgmt` cluster and
+`mesh-mgmt` network as aborted-run cleanup. Do not remove `east`, `west`,
+`mesh-east`, or `mesh-west` until the target is proven and a separate retirement
+operation is explicitly approved and documented.
+
+The lifecycle writes a sanitized, run-scoped manifest plus the exact P5 GitOps
+sequence and P6 effective/probe artifacts under
+`.demo/federation/evidence/<run-id>/`. After it passes, validate the retained
+live target and artifacts with the same immutable tuple:
+
+```sh
+make \
+  P7_TARGET_SHA=<clean-room-target-sha> \
+  P7_RUN_ID=<same-clean-room-run-id> \
+  federation-p7-evidence-validate
+```
+
+The validator fails on missing files, duplicate/unknown P5 or P6 rows,
+source/runtime drift, unsafe remote-Secret metadata, adjacent revision residue,
+credential patterns, artifact-digest drift, nonexistent/non-ancestral GitOps
+revisions, or a non-revoked terminal state. It also reruns the live bound-root,
+SDS, SNI/SAN, pass-through, exact-principal, reverse, negative, and revoked
+authorization matrices; stored JSON alone cannot satisfy it. Its report records
+the named assertion count and requires zero unknown or missing required
+artifacts. Credential scanning is quiet so rejected content is never echoed.
+
+The P7 commands above are preserved for engineering diagnosis. Mixed-version
+rehearsal, HA/resilience, rotation, clean-room replay, evidence validation, and
+production-style sign-off are not required to complete or run the local demo.

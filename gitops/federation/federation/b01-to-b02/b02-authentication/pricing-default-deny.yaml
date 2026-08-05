@@ -1,0 +1,14 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: pricing-federation-default-deny
+  namespace: pricing
+  labels:
+    mesh-loop.dev/work-package: p4
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02
+spec:
+  selector:
+    matchLabels:
+      app: pricing
+  action: ALLOW

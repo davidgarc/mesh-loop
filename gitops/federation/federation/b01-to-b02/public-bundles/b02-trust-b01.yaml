@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: federation-public-root-b01
+  namespace: istio-system
+  labels:
+    mesh-loop.dev/work-package: p4
+    mesh-loop.dev/direction: b01-to-b02
+    mesh-loop.dev/owner: b02
+data:
+  bundleVersion: p4-v1
+  consumerDomain: b02
+  foreignTrustDomain: b01.mesh.local
+  publicRootSource: runtime:pki/b01/root-cert.pem
+  custody: public-certificate-only

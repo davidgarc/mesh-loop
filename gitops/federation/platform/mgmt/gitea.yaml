@@ -1,0 +1,135 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mesh-git
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/role: management
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local
+  labels:
+    mesh-loop.dev/profile: federation
+    mesh-loop.dev/role: management
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: federation-gitea-data
+  namespace: mesh-git
+  labels:
+    mesh-loop.dev/profile: federation
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: federation-gitea
+  namespace: mesh-git
+  labels:
+    app.kubernetes.io/name: federation-gitea
+    mesh-loop.dev/profile: federation
+spec:
+  selector:
+    app.kubernetes.io/name: federation-gitea
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea
+  namespace: local
+  labels:
+    mesh-loop.dev/profile: federation
+spec:
+  type: ExternalName
+  externalName: federation-gitea.mesh-git.svc.cluster.local
+  ports:
+    - name: http
+      port: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: federation-gitea
+  namespace: mesh-git
+  labels:
+    app.kubernetes.io/name: federation-gitea
+    mesh-loop.dev/profile: federation
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: federation-gitea
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: federation-gitea
+        mesh-loop.dev/profile: federation
+        mesh-loop.dev/role: management
+    spec:
+      containers:
+        - name: gitea
+          image: gitea/gitea:1.26.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: USER_UID
+              value: "1000"
+            - name: USER_GID
+              value: "1000"
+            - name: GITEA__database__DB_TYPE
+              value: sqlite3
+            - name: GITEA__server__DOMAIN
+              value: gitea.local
+            - name: GITEA__server__ROOT_URL
+              value: http://gitea.local/
+            - name: GITEA__server__HTTP_PORT
+              value: "3000"
+            - name: GITEA__server__DISABLE_SSH
+              value: "true"
+            - name: GITEA__security__INSTALL_LOCK
+              value: "true"
+            - name: GITEA__service__DISABLE_REGISTRATION
+              value: "true"
+            - name: GITEA__repository__DEFAULT_PRIVATE
+              value: public
+            - name: GITEA__actions__ENABLED
+              value: "false"
+            - name: GITEA__openid__ENABLE_OPENID_SIGNIN
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: federation-gitea-data
